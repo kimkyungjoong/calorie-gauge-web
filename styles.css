@@ -216,3 +216,12 @@ input.switch:checked { background: var(--accent); }
 input.switch:checked::after { left: 23px; }
 .small-link { display: block; margin: 8px auto 0; font-size: 13px; }
 .danger-btn { color: var(--over); border-color: var(--over); background: none; }
+/* 내 정보 맨 아래 데이터 관리: 평소엔 접어 두고 작게 */
+details.data-box { margin: 20px 4px 8px; }
+details.data-box p { margin: 8px 0; font-size: 13px; }
+/* 홈 맨 아래 근거: 접어 두고 작은 글씨 */
+details.basis { margin: 20px 4px 8px; }
+details.basis ol { padding-left: 18px; margin: 8px 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+details.basis li { margin-bottom: 6px; }
+details.basis li strong { color: var(--ink); font-weight: 600; }
+details.basis p { font-size: 12px; }

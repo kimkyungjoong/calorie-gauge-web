@@ -202,8 +202,12 @@ function renderOnboarding() {
           <button type="button" class="full" data-action="navy-calc" style="margin-top:8px">줄자 값으로 체지방률 계산</button>
         </details>
         ${o.error ? `<p class="error">${esc(o.error)}</p>` : ''}
-        <button class="primary full" type="submit">코스 보기</button>
-        ${S.profile && S.course ? '<button type="button" class="full" data-action="onboard-cancel" style="margin-top:8px">취소 (지금 코스 그대로)</button>' : ''}
+        ${S.profile && S.course ? `
+        <div class="row">
+          <button type="button" data-action="onboard-cancel">취소</button>
+          <button class="primary" type="submit" value="save">수정하기</button>
+        </div>
+        <button class="full" type="submit" value="course" style="margin-top:8px">코스 다시 고르기</button>` : '<button class="primary full" type="submit">코스 보기</button>'}
       </form>`;
   }
   const { goal, options, error } = o.options;
@@ -214,7 +218,7 @@ function renderOnboarding() {
     ${error ? `<p class="error card">${esc(error)}</p>` : ''}
     ${options.map((c) => `
       <button class="card course" data-action="pick-course" data-rate="${c.rate}" aria-pressed="${o.rate === c.rate}">
-        <div class="between"><strong>${c.label}${c.rate ? ` · 주 ${c.rate}kg` : ''}${c.rate === DEFAULT_RATE ? '<span class="tag">기준</span>' : ''}</strong>
+        <div class="between"><strong>${c.label}${c.rate ? ` · 주 ${rateTxt(c.rate)}kg` : ''}${c.rate === DEFAULT_RATE ? '<span class="tag">기준</span>' : ''}</strong>
         ${c.weeks ? `<span>약 ${r1(c.weeks)}주 (약 ${months(c.weeks)}개월)</span>` : ''}</div>
         <p>하루 섭취 목표 <strong>${r0(c.intake)} kcal</strong></p>
         ${c.exerciseNeeded > 0 ? `<p class="muted">식단만으로는 기초대사량 아래로 내려가서, 하루 운동 ${r0(c.exerciseNeeded)} kcal가 더 필요합니다.</p>` : ''}
@@ -233,7 +237,7 @@ function renderOnboarding() {
     ${S.profile && S.course ? '<button type="button" class="full" data-action="onboard-cancel" style="margin-top:8px">취소 (지금 코스 그대로)</button>' : ''}`;
 }
 
-function submitProfile(form) {
+function submitProfile(form, mode) {
   const o = ui.onboard;
   const f = new FormData(form);
   const bf = String(f.get('bodyFat') ?? '').trim();
@@ -250,6 +254,20 @@ function submitProfile(form) {
   if (bad.length) return render();
   o.target = target;
   o.options = courseOptions(p, target);
+  // 내 정보 고치기에서 '수정하기': 코스는 그대로 두고 신체 정보·목표 몸무게만 바꾼다
+  if (mode === 'save' && S.course) {
+    if (o.options.goal === S.course.goal) {
+      const d = today();
+      if (p.weight !== S.profile.weight) S.weights = S.weights.filter((w) => w.date !== d).concat({ date: d, kg: p.weight }); // 몸무게를 고쳤으면 오늘 몸무게로 기록
+      S.profile = p;
+      if (S.course.goal !== 'maintain') S.course.targetWeight = target;
+      syncWeight(); save();
+      ui.tab = ui.onboard.backTab || 'me'; ui.onboard = null;
+      render(); window.scrollTo(0, 0);
+      return toast('신체 정보를 수정했습니다. 목표를 다시 계산했습니다');
+    }
+    toast(`목표 몸무게가 바뀌어 ${o.options.goal === 'loss' ? '감량' : o.options.goal === 'gain' ? '증량' : '유지'} 코스를 다시 골라 주세요`, 'err');
+  }
   const rates = o.options.options.map((c) => c.rate);
   o.rate = rates.includes(DEFAULT_RATE) ? DEFAULT_RATE : rates[rates.length - 1] ?? null;
   o.step = 2;
@@ -344,7 +362,7 @@ function renderHome() {
     const late = delayDays(c.goal, c.rate, closed);
     courseCard = `
       <button type="button" class="card card-btn" data-action="edit-course">
-        <div class="between"><h2>${c.goal === 'loss' ? '감량' : '증량'} · ${esc(c.label)} (주 ${Math.round(c.rate * 100) / 100}kg) ›</h2><span>${r0(done * 100)}%</span></div>
+        <div class="between"><h2>${c.goal === 'loss' ? '감량' : '증량'} · ${esc(c.label)} (주 ${rateTxt(c.rate)}kg) ›</h2><span>${r0(done * 100)}%</span></div>
         <div class="progress"><div style="width:${done * 100}%"></div></div>
         <p class="muted">시작 ${r1(c.startWeight)}kg → 목표 ${r1(c.targetWeight)}kg · 예상 완료 ${fmtDay(addDays(c.startDate, Math.round(weeks * 7 + late)))}${late >= 0.5 ? ` · 계획보다 ${c.goal === 'loss' ? '더' : '덜'} 먹은 날이 있어 약 ${r0(late)}일 더 걸림` : ''}</p>
         ${need > 0 ? `<p class="muted">이 코스는 하루 운동 ${r0(need)} kcal가 필요합니다. ${dayLabel(ui.date)} ${r0(exTotal)} kcal 했습니다.</p>` : ''}
@@ -399,7 +417,35 @@ function renderHome() {
       ${!i.closed ? '<p class="muted">끼니를 다 적었으면 마감을 눌러 주세요. 마감한 날만 지킴·초과·부족으로 판정합니다.</p>' : ''}
     </div>
     ${adj}
-    ${suggest}`;
+    ${suggest}
+    ${basisBox(i)}`;
+}
+// 홈 맨 아래: 목표 숫자가 어떤 식·기준으로 나왔는지(평소엔 접어 둠). 그날 사용자 숫자를 넣어 보여 준다
+function basisBox(i) {
+  const c = S.course, p = i.p;
+  const d = courseDay(p, c.goal, c.rate, adjustAt(i.d));
+  const bf = validBodyFat(p.bodyFat);
+  const act = ACTIVITY.find((a) => a.key === p.activity);
+  const pPerKg = (i.t.protein / p.weight).toFixed(1);
+  const share = (g, k) => r0((g * k) / i.t.kcal * 100);
+  const goalTxt = c.goal === 'loss' ? `주 ${rateTxt(c.rate)}kg 빼려면 하루 ${r0(d.delta)} kcal 적게` : c.goal === 'gain' ? `주 ${rateTxt(c.rate)}kg 찌우려면 하루 ${r0(d.delta)} kcal 더` : '유지라 더하거나 빼지 않음';
+  return `
+    <details class="sub info basis">
+      <summary>이 숫자는 어떻게 나왔나요</summary>
+      <ol>
+        <li><strong>기초대사량 ${r0(d.bmr)} kcal</strong>: ${bf ? `체지방률 ${r1(p.bodyFat)}%를 넣어 근육량을 반영하는 Katch-McArdle 식(370 + 21.6 × 제지방량)` : '나이·키·몸무게·성별로 계산하는 Mifflin-St Jeor 식(1990). 체지방률을 넣으면 근육량을 반영하는 Katch-McArdle 식으로 바뀝니다'}.</li>
+        <li><strong>하루 유지 칼로리 ${r0(d.tdee - adjustAt(i.d))} kcal</strong>: 기초대사량 × 활동 계수 ${act?.factor ?? 1.2}(${esc(act?.label || '')}). 널리 쓰는 활동 계수 1.2·1.375·1.55 중 하나입니다.</li>
+        <li><strong>코스</strong>: 몸무게 1kg ≈ 7,700 kcal로 보고 ${goalTxt}. ${c.goal === 'loss' ? '섭취는 기초대사량 아래로 내리지 않고, 모자라는 만큼은 운동으로 안내합니다. 감량 속도는 주에 몸무게의 1% 이하, 목표는 BMI 18.5 이상일 때만 코스를 만듭니다.' : ''}</li>
+        ${adjustAt(i.d) ? `<li><strong>체중 추이 보정 ${adjustAt(i.d) > 0 ? '+' : ''}${r0(adjustAt(i.d))} kcal</strong>: 10일 넘게 기록한 실제 몸무게 변화가 계산과 다르면 ±500 kcal 안에서 맞춥니다.</li>` : ''}
+        <li><strong>운동</strong>: 2024 Adult Compendium of Physical Activities 의 MET × 몸무게 × 시간에서 가만히 있어도 쓰는 몫을 뺀 값입니다. 속도·거리를 넣으면 ACSM 대사 식, 심박을 넣으면 Keytel(2005) 식을 씁니다. 운동한 만큼 그날 목표가 늘어납니다.</li>
+        <li><strong>생활 움직임</strong>: 워치 활동 칼로리에서 운동 시간 몫과 유지 칼로리에 이미 들어 있는 평소 움직임(기초대사량 × (활동 계수 − 1.1))을 빼고, 워치 값이 높게 나오는 편이라 설정한 비율(기본 70%)만 넣습니다.</li>
+        <li><strong>단백질 ${r0(i.t.protein)}g (${share(i.t.protein, 4)}%)</strong>: 몸무게 × ${pPerKg}g. 국제스포츠영양학회(ISSN, 2017)는 운동하는 사람에게 하루 1.4~2.0g/kg을 권하고, 감량 중에는 근육을 지키려고 높게 잡습니다(감량 2.0 · 증량 1.8 · 유지 1.6g/kg).</li>
+        <li><strong>지방 ${r0(i.t.fat)}g (25%)</strong>: 하루 칼로리의 25%. 한국인 영양소 섭취기준(2020)의 지방 적정 비율 15~30% 안입니다.</li>
+        <li><strong>탄수화물 ${r0(i.t.carb)}g (${share(i.t.carb, 4)}%)</strong>: 단백질·지방을 빼고 남은 칼로리. 한국인 기준(55~65%)보다 낮을 수 있지만 하루 최소 권장량 130g 이상이면 괜찮습니다.</li>
+        <li><strong>음식 영양</strong>: 식품의약품안전처 식품영양성분 DB, 농촌진흥청 국가표준식품성분 DB(기록 탭 '음식 정보 출처').</li>
+      </ol>
+      <p class="muted">모두 평균적인 사람을 기준으로 한 추정값이라 사람마다 차이가 있습니다. 질환이 있거나 임신 중이면 의사·영양사와 먼저 상의해 주세요.</p>
+    </details>`;
 }
 
 // ---------- 기록 ----------
@@ -420,6 +466,12 @@ function renderLog() {
   const ms = mealsOn(ui.date), es = exOn(ui.date);
   const foods = [...S.foods].sort((a, b) => (b.fav - a.fav) || a.name.localeCompare(b.name, 'ko'));
   const favs = foods.filter((f) => f.fav);
+  // 내 음식 관리를 펼쳐 둔 동안은 순서를 고정한다(별표를 누를 때마다 맨 위로 튀면 이어서 누르기 어려움)
+  const manageOrder = (list) => {
+    if (!ui.foodsOpen || !ui.foodOrder) { ui.foodOrder = list.map((f) => f.id); return list; }
+    const by = new Map(list.map((f) => [f.id, f])), kept = ui.foodOrder.filter((i) => by.has(i));
+    return [...kept.map((i) => by.get(i)), ...list.filter((f) => !ui.foodOrder.includes(f.id))];
+  };
   const slot = defaultSlot();
   const slotSel = (name) => `<select name="${name}">${SLOTS.map((s) => `<option ${s === slot ? 'selected' : ''}>${s}</option>`).join('')}</select>`;
   const del = (action, id) => `<button class="del" data-action="${action}" data-id="${id}" aria-label="삭제">×</button>`;
@@ -488,7 +540,7 @@ function renderLog() {
           <button class="full" type="submit">추가</button>
         </form>
       </details>
-      ${S.foods.length ? `<details class="sub"><summary>내 음식 관리 (${S.foods.length})</summary><ul class="list">${foods.map((f) => `
+      ${S.foods.length ? `<details class="sub" data-k="my-foods" ${ui.foodsOpen ? 'open' : ''}><summary>내 음식 관리 (${S.foods.length})</summary><ul class="list">${manageOrder(foods).map((f) => `
         <li><span>${esc(f.name)} <span class="muted">${esc(f.unit)} · ${r0(f.kcal)} kcal</span></span>
         <span><button class="link" data-action="fav" data-id="${f.id}" aria-label="즐겨찾기">${f.fav ? '★' : '☆'}</button>
         <button class="link" data-action="del-food" data-id="${f.id}">삭제</button></span></li>`).join('')}</ul></details>` : ''}
@@ -755,7 +807,7 @@ function weightChart() {
         <text x="${L}" y="${H - 6}" class="axis">${c.startDate.slice(5)}</text>
         <text x="${W - R}" y="${H - 6}" text-anchor="end" class="axis">${addDays(c.startDate, x1 - x0).slice(5)}</text>
       </svg>
-      <p class="muted">파란 선 = 기록한 체중, 점선 = 코스 예측선 (주 ${c.rate}kg)</p>
+      <p class="muted">파란 선 = 기록한 체중, 점선 = 코스 예측선 (주 ${rateTxt(c.rate)}kg)</p>
     </div>`;
 }
 
@@ -878,7 +930,7 @@ function renderMe() {
   const weekAgo = all.find((w) => w.date <= addDays(today(), -7));
   const diff = latest && weekAgo ? latest.kg - weekAgo.kg : null;
   const stat = (label, value) => `<div class="stat"><span class="muted">${label}</span><strong>${value}</strong></div>`;
-  const courseTxt = c.goal === 'maintain' ? '유지 코스' : `${c.goal === 'loss' ? '감량' : '증량'} · ${esc(c.label)} (주 ${c.rate}kg) · ${r1(c.startWeight)} → ${r1(c.targetWeight)}kg`;
+  const courseTxt = c.goal === 'maintain' ? '유지 코스' : `${c.goal === 'loss' ? '감량' : '증량'} · ${esc(c.label)} (주 ${rateTxt(c.rate)}kg) · ${r1(c.startWeight)} → ${r1(c.targetWeight)}kg`;
   return `
     <h1>내 정보</h1>
     <div class="card" id="profile">
@@ -910,11 +962,11 @@ function renderMe() {
 
     ${healthCard()}
 
-    <div class="card danger">
-      <h2>데이터</h2>
+    <details class="sub info data-box">
+      <summary>데이터 관리</summary>
       <p class="muted">기록은 이 폰에만 저장됩니다. 앱을 지우면 기록도 사라집니다.</p>
-      <button class="full danger-btn" data-action="reset">모든 기록 지우기</button>
-    </div>`;
+      <button class="small danger-btn" data-action="reset">모든 기록 지우기</button>
+    </details>`;
 }
 
 // ---------- 워치·건강 앱 연동 (4단계, 폰 앱에서만 보임) ----------
@@ -1032,6 +1084,12 @@ function render() {
   if (wasOnboarding) tabsShownAt = performance.now(); // 앱을 처음 열 때는 무시하지 않음
   wasOnboarding = false;
   $tabs.hidden = false;
+  // 다른 탭으로 넘어가면 이전 탭과 스크롤 위치를 쌓아 두고, 뒤로 가기(스와이프) 때 꺼낸다
+  if (shownTab && shownTab !== ui.tab && !goingBack) {
+    navStack.push({ tab: shownTab, y: window.scrollY });
+    if (useBrowserBack) history.pushState({ n: navStack.length }, '');
+  }
+  shownTab = ui.tab;
   $tabs.querySelectorAll('button').forEach((b) => { if (b.dataset.tab === ui.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   $app.innerHTML = ui.tab === 'home' ? renderHome() : ui.tab === 'log' ? renderLog() : ui.tab === 'cal' ? renderCal() : renderMe();
   if (ui.tab === 'log') {
@@ -1067,11 +1125,54 @@ function stayLog(msg) {
   toast(`${msg} · ${remain >= 0 ? `${r0(remain)} kcal 남음` : `${r0(-remain)} kcal 넘음`}`);
 }
 const kcalTxt = (k) => `${r0(k)} kcal`;
+const rateTxt = (r) => Math.round(r * 100) / 100; // 주 kg: 날짜 맞춤은 0.4761… 처럼 길어져 소수점 둘째 자리까지
 function addMeal(food, qty, slot, amount) {
   S.meals.push({ id: uid(), date: ui.date, slot, name: food.name, qty, amount,
     kcal: food.kcal * qty, carb: food.carb * qty, protein: food.protein * qty, fat: food.fat * qty });
   save();
   return `${slot}에 ${food.name}${qty !== 1 ? ` ×${r1(qty)}` : ''} 추가 (${kcalTxt(food.kcal * qty)})`;
+}
+
+// ---------- 뒤로 가기 ----------
+// 폰 앱·홈 화면 앱은 브라우저 뒤로 가기가 없어 왼쪽 가장자리에서 오른쪽으로 밀면 뒤로 간다.
+// Safari 같은 브라우저에서는 브라우저의 뒤로 가기(가장자리 스와이프)를 그대로 쓰도록 주소 기록을 쌓는다.
+const navStack = [];
+let shownTab = null, goingBack = false;
+const useBrowserBack = !healthLink.isNative() && !window.navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
+function goBack() {
+  if (ui.onboard) {
+    if (ui.onboard.step > 1) { ui.onboard.step = 1; render(); window.scrollTo(0, 0); return true; } // 코스 고르기 → 내 정보 입력
+    if (!S.profile || !S.course) return false; // 처음 시작하는 중엔 돌아갈 곳이 없음
+    ui.tab = ui.onboard.backTab || 'me'; ui.onboard = null;
+    goingBack = true; render(); goingBack = false; window.scrollTo(0, 0); return true;
+  }
+  const prev = navStack.pop();
+  if (!prev) return false;
+  ui.tab = prev.tab; ui.pick = null;
+  goingBack = true; render(); goingBack = false;
+  window.scrollTo(0, prev.y);
+  return true;
+}
+if (useBrowserBack) window.addEventListener('popstate', () => goBack());
+else {
+  let sx = null, sy = 0, dx = 0;
+  document.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    sx = e.touches.length === 1 && t.clientX < 28 ? t.clientX : null; sy = t.clientY; dx = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (sx == null) return;
+    const t = e.touches[0]; dx = t.clientX - sx;
+    if (Math.abs(t.clientY - sy) > 40 && Math.abs(t.clientY - sy) > dx) { sx = null; $app.style.transform = ''; return; } // 세로 스크롤이면 취소
+    if (dx > 0) $app.style.transform = `translateX(${Math.min(dx, 120) * 0.5}px)`; // 밀리는 느낌
+  }, { passive: true });
+  const end = () => {
+    if (sx == null) return;
+    sx = null; $app.style.transform = '';
+    if (dx > 70) goBack();
+  };
+  document.addEventListener('touchend', end);
+  document.addEventListener('touchcancel', () => { sx = null; $app.style.transform = ''; });
 }
 
 // ---------- 이벤트 ----------
@@ -1082,6 +1183,12 @@ $tabs.addEventListener('click', (e) => {
   ui.tab = b.dataset.tab; ui.pick = null;
   render(); window.scrollTo(0, 0);
 });
+
+$app.addEventListener('toggle', (e) => {
+  if (e.target.dataset?.k !== 'my-foods') return;
+  ui.foodsOpen = e.target.open;
+  if (!e.target.open) ui.foodOrder = null; // 접었다 다시 펴면 별표 먼저 순서로
+}, true);
 
 $app.addEventListener('input', (e) => {
   const ph = e.target.dataset?.photo;
@@ -1237,8 +1344,19 @@ $app.addEventListener('click', (e) => {
       if (ex?.healthId) S.healthIgnored = [...(S.healthIgnored || []), ex.healthId]; // 워치에서 온 건 지우면 다시 안 가져옴
       S.exercises = S.exercises.filter((x) => x.id !== id); save(); render(); toast('삭제했습니다'); return;
     }
-    case 'fav': { const f = S.foods.find((x) => x.id === id); if (f) f.fav = !f.fav; save(); break; }
-    case 'del-food': S.foods = S.foods.filter((x) => x.id !== id); save(); break;
+    case 'fav': {
+      const f = S.foods.find((x) => x.id === id); if (!f) return;
+      f.fav = !f.fav; save();
+      const y = window.scrollY; render(); window.scrollTo(0, y); // 다시 그려도 목록은 펼친 채(ui.foodsOpen)
+      toast(f.fav ? `${f.name}: 자주 먹는 음식에 등록했습니다` : `${f.name}: 자주 먹는 음식에서 뺐습니다`); return;
+    }
+    case 'del-food': {
+      const f = S.foods.find((x) => x.id === id);
+      S.foods = S.foods.filter((x) => x.id !== id); save();
+      if (!S.foods.length) ui.foodsOpen = false;
+      const y = window.scrollY; render(); window.scrollTo(0, y);
+      toast(`${f?.name || '음식'}: 내 음식에서 삭제했습니다`); return;
+    }
     case 'copy-yesterday': {
       const prev = mealsOn(addDays(ui.date, -1));
       if (!prev.length) { toast('전날 식단 기록이 없습니다', 'err'); return; }
@@ -1252,7 +1370,7 @@ $app.addEventListener('click', (e) => {
       syncWeight(); save();
       break;
     }
-    case 'recourse': startOnboarding(S.profile); break;
+    case 'recourse': startOnboarding(S.profile, S.course); break; // 목표 몸무게도 지금 값으로 채움
     case 'health-read': healthRun(() => healthLink.connect()); return;
     case 'health-import': {
       const plan = healthPlan(ui.health.data);
@@ -1290,7 +1408,7 @@ $app.addEventListener('submit', (e) => {
   const form = e.target, kind = form.dataset.form, f = new FormData(form);
   const go = e.submitter?.value || 'add';
   const err = (m) => toast(m, 'err');
-  if (kind === 'profile') return submitProfile(form);
+  if (kind === 'profile') return submitProfile(form, go);
 
   if (kind === 'add-meal' && ui.pick) {
     const it = ui.pick.it, label = ui.pick.label;
