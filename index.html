@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>칼로리 게이지</title>
+  <!-- 웹으로 열어 홈 화면에 추가했을 때: 아이콘·이름, 주소창 없이 전체 화면 -->
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="칼로리 게이지">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="app" aria-live="polite"></main>
+  <nav id="tabs" hidden>
+    <button data-tab="home">홈</button>
+    <button data-tab="log">기록</button>
+    <button data-tab="cal">달력</button>
+    <button data-tab="me">내 정보</button>
+  </nav>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

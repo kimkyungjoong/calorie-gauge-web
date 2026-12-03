@@ -1,0 +1,89 @@
+// 식약처 식품영양성분 DB(음식) 검색. 데이터는 data/foods.json (tools/build_foods.py 로 생성).
+// 원재료는 농촌진흥청 국가표준식품성분 DB (100g 기준, '닭고기, 가슴, 생것' 식 이름).
+// 한 줄 = [이름, 업체명, 단위, 1회 제공량, 100단위당 kcal, 탄, 단, 지, 기원, 별칭(원재료만)]
+
+// 띄어쓰기·쉼표는 무시하고 비교한다 ('닭고기, 가슴' = '닭고기가슴')
+const norm = (s) => String(s || '').replace(/[\s,]+/g, '').toLowerCase();
+export const isRaw = (item) => item[8] === '원재료';
+
+// 프랜차이즈 이름은 '커피_바닐라 라떼' 처럼 분류가 앞에 붙어 있어 화면에선 뗀다
+export function displayName(item) {
+  const [name, brand] = item;
+  const shown = brand && name.includes('_') ? name.slice(name.indexOf('_') + 1) : name;
+  return brand ? `${shown} (${brand})` : shown;
+}
+
+// 식약처 음식 DB는 가정식·외식 음식 상당수(탕수육·볶음·나물 등)를 ml 로 적어 둔다.
+// 국·탕·찌개·죽·면(국물)·음료만 ml 로 두고 나머지는 g 로 보여 준다(100단위당 영양값은 그대로).
+// 프랜차이즈는 음료가 대부분이라, 가공식품(프로틴 음료 등)은 포장 표기 그대로라 원래 단위를 쓴다.
+const LIQUID = /(국(?!화)|(?<!탕수)탕(?!수)|찌개|찌게|전골|수프|스프|죽(?!순)|미음|라면|짬뽕|우동|국수|냉면|수제비|음료|커피|라떼|모카|주스|쥬스|우유|요구르트|요거트|식혜|수정과|화채|스무디|에이드|셰이크|쉐이크|두유|막걸리|맥주|소주|와인|코코아|국밥|해장|물회|훠궈|샤브|넥타|지리|백숙|순두부|개장|물김치|(?<!스파게)티$|녹차|홍차|(?<!잡)차$)/;
+const NOT_LIQUID = /(볶음|비빔|쟁반|그라탕)/;
+export const isLiquidName = (name) => LIQUID.test(name) && !NOT_LIQUID.test(name);
+export function fixUnit(it) {
+  if (it[2] !== 'ml' || it[8] === '프랜차이즈' || it[8] === '가공식품') return it[2];
+  return isLiquidName(it[0]) ? 'ml' : 'g';
+}
+
+export function prepare(data) {
+  return data.items.map((raw, i) => { const it = raw[2] === 'ml' ? [...raw] : raw; it[2] = fixUnit(raw); return it; }).map((it, i) => ({
+    i, it, label: displayName(it), key: norm(it[0] + it[1] + displayName(it)), general: !it[1] && it[8] !== '가공식품', // 포장 제품(프로틴 음료)은 일반 음식 뒤로
+    aliases: it[9] ? it[9].split(' ').map(norm) : [],
+  }));
+}
+
+// DB 표기와 일상 표기가 다른 말 (계란말이 → 달걀말이). 바꾼 말로도 한 번 더 찾는다.
+const SYNONYMS = [['계란', '달걀'], ['쇠고기', '소고기'], ['소고기', '쇠고기'], ['공깃밥', '쌀밥'], ['공기밥', '쌀밥'], ['흰밥', '쌀밥']];
+
+// 정확히 같음 → 앞부분 같음 → 포함 → (띄어 쓴 낱말이 모두 들어 있음) 순,
+// 같은 순위면 일반 음식·원재료가 프랜차이즈보다 먼저, 그다음 짧은 이름 먼저
+
+export function search(index, q, limit = 8) {
+  const n0 = norm(q);
+  if (!n0) return [];
+  const alts = [n0, ...SYNONYMS.filter(([a]) => n0.includes(a)).map(([a, b]) => n0.replaceAll(a, b))];
+  const hits = new Map();
+  for (const [ai, n] of alts.entries()) {
+    const words = (ai ? n : String(q).trim()).split(/[\s,]+/).map(norm).filter(Boolean);
+    for (const h of match(index, n, words)) {
+      const s = h.s + (ai ? 0.1 : 0); // 원래 말로 찾은 게 조금 먼저
+      if (!hits.has(h.e.i) || hits.get(h.e.i).s > s) hits.set(h.e.i, { ...h, s });
+    }
+  }
+  return [...hits.values()].sort((a, b) => a.s - b.s || a.len - b.len).slice(0, limit).map((h) => h.e);
+}
+
+function match(index, n, words) {
+  const hits = [];
+  for (const e of index) {
+    const lab = norm(e.label);
+    let s;
+    if (lab === n || norm(e.it[0]) === n) s = 0;
+    else if (e.aliases.includes(n)) s = isRaw(e.it) && /생것$/.test(e.it[0]) ? 0 : 1;
+    // '고구마' → '고구마, 생것' 이 '고구마전' 보다 먼저
+    else if (isRaw(e.it) && norm(e.it[0].split(',')[0]) === n) s = /생것$/.test(e.it[0]) ? 0.4 : 1;
+    else if (lab.startsWith(n) || e.aliases.some((a) => a.startsWith(n))) s = 1;
+    else if (e.key.includes(n) || e.aliases.some((a) => a.includes(n))) s = 2;
+    else if (words.length > 1 && words.every((w) => e.key.includes(w))) s = 3;
+    else continue;
+    hits.push({ s: s + (e.general ? 0 : 0.5), len: e.label.length, e });
+  }
+  return hits;
+}
+
+// 먹은 양(g 또는 ml) → 영양값
+export function nutrition(item, amount) {
+  const f = amount / 100;
+  return { kcal: item[4] * f, carb: item[5] * f, protein: item[6] * f, fat: item[7] * f };
+}
+
+let cache = null;
+export async function loadFoodDb(url = 'data/foods.json') {
+  if (!cache) {
+    cache = fetch(url).then((r) => {
+      if (!r.ok) throw new Error(`음식 DB를 불러오지 못했습니다 (${r.status})`);
+      return r.json();
+    }).then((d) => ({ source: d.source, url: d.url, index: prepare(d) }))
+      .catch((e) => { cache = null; throw e; });
+  }
+  return cache;
+}
