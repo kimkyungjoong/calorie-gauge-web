@@ -299,3 +299,30 @@ export function addDays(isoDate, days) {
   d.setUTCDate(d.getUTCDate() + Math.round(days));
   return d.toISOString().slice(0, 10);
 }
+
+// ---------- 날짜로 정하는 코스 (12/03) ----------
+// 목표 날짜를 넣으면 그날까지 필요한 주당 속도·하루 섭취·필요 운동을 계산한다.
+// 안전 상한: 감량은 주당 지금 몸무게의 1%, 증량은 주 0.5kg(더 빠르면 대부분 지방으로 붙음). 넘으면 고를 수 없고 가장 빠른 안전한 날짜를 알려 준다.
+export const GAIN_CAP = 0.5;
+const daysBetween = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+export function dateCourse(profile, targetWeight, endDate, today) {
+  const goal = goalOf(profile.weight, targetWeight);
+  if (goal === 'maintain') return { ok: false, reason: '유지 코스는 날짜가 필요 없습니다.' };
+  const days = daysBetween(today, endDate);
+  if (!(days >= 7)) return { ok: false, reason: '오늘부터 1주 이상 뒤 날짜를 골라 주세요.' };
+  const diff = Math.abs(targetWeight - profile.weight);
+  const weeks = days / 7;
+  const rate = diff / weeks;
+  const cap = goal === 'loss' ? profile.weight * 0.01 : GAIN_CAP;
+  const earliest = addDays(today, Math.ceil((diff / cap) * 7));
+  if (rate > cap + 1e-9) {
+    return { ok: false, goal, rate, cap, earliest, days,
+      reason: `${days}일 안에 ${Math.round(diff * 10) / 10}kg 은 주 ${Math.round(rate * 100) / 100}kg 이라 안전 상한(주 ${Math.round(cap * 100) / 100}kg)을 넘습니다.` };
+  }
+  return { ok: true, goal, rate, cap, earliest, days, weeks, endDate, key: 'date', label: '날짜 맞춤', ...courseDay(profile, goal, rate) };
+}
+// 운동이 더 필요할 때 '빠르게 걷기 몇 분'으로 바꿔 보여 주기 (걷기 5km/h MET 3.8, 쉬는 몫 1 MET 뺌)
+export function walkMinutes(kcal, weight) {
+  const perMin = ((3.8 - 1) * 3.5 * weight) / 200;
+  return kcal / perMin;
+}

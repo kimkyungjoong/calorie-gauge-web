@@ -49,6 +49,14 @@ button:disabled { opacity: .5; cursor: default; }
 
 .course { display: block; width: 100%; text-align: left; margin: 8px 0; padding: 14px; }
 .course[aria-pressed="true"] { border: 2px solid var(--accent); padding: 13px; }
+.course.picked { border: 2px solid var(--accent); padding: 13px; }
+.course input[type=date] { margin: 6px 0 10px; }
+ul.guide { margin: 8px 0 0; padding-left: 18px; font-size: 15px; }
+ul.guide li { margin: 4px 0; }
+/* 누르면 고치는 카드(홈 코스 카드) */
+button.card-btn { display: block; width: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
+button.card-btn.between { display: flex; }
+button.card-btn:active { background: var(--track); }
 .course .tag { font-size: 12px; color: var(--accent); font-weight: 600; margin-left: 6px; }
 
 .datebar { display: flex; align-items: center; justify-content: space-between; }

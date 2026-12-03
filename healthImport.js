@@ -92,3 +92,45 @@ export function planImport(state, data, { profileAt, today }) {
   }
   return out;
 }
+
+// ---------- 생활 움직임 (워치 하루 활동 칼로리) ----------
+export const dailyIgnoreKey = (date) => `daily:${date}`;
+// 워치 칼로리는 추정이라 일부만 반영할 수 있게 (기본 70%)
+export const dailyKcal = (active, baseline, ratio = 1) => Math.round(Math.max(0, active - baseline) * ratio);
+
+/**
+ * 하루 활동 칼로리에서 ① 기록에 있는 워치 운동 시간 안의 활동 칼로리와 ② 활동량 설정에 이미 든 몫(baseline)을 빼고
+ * 남은 것을 '생활 움직임' 한 줄로 만든다. 걸음 수는 참고로 같이 적는다(운동 중 걸음은 뺀 값).
+ * @param state  S (exercises, healthIgnored)
+ * @param data   health.readAll() 결과 { workouts, daily: { days: {date: {active, steps}}, windows: {id: {active, steps}} } }
+ * @param opts   { today, baselineOf(date) → kcal, extraIds: 이번에 같이 넣는 운동 healthId[], ratio: 반영 비율(0~1, 기본 1) }
+ * @returns { put: 새로 넣거나 바꿀 줄[], drop: 지울 날짜[] }
+ */
+export function planDaily(state, data, { today, baselineOf, extraIds = [], ratio = 1 }) {
+  const out = { put: [], drop: [] };
+  const daily = data.daily?.days || {};
+  const wins = data.daily?.windows || {};
+  const ignored = new Set(state.healthIgnored || []);
+  const recorded = new Set([...state.exercises.filter((e) => e.healthId).map((e) => e.healthId), ...extraIds]);
+  const from = addDays(today, -6);
+  for (const [date, v] of Object.entries(daily)) {
+    if (date < from || date > today || v.active == null) continue;
+    if (ignored.has(dailyIgnoreKey(date))) continue;
+    let activeW = 0, stepsW = 0;
+    for (const w of data.workouts || []) {
+      const id = workoutId(w);
+      if (localDate(w.startDate) !== date || !recorded.has(id) || !wins[id]) continue; // 지운 운동은 안 뺌 → 생활 움직임으로 돌아감
+      activeW += wins[id].active; stepsW += wins[id].steps || 0;
+    }
+    const active = Math.max(0, v.active - activeW);
+    const baseline = baselineOf(date);
+    const kcal = dailyKcal(active, baseline, ratio);
+    const steps = v.steps != null ? Math.max(0, Math.round(v.steps - stepsW)) : null;
+    const cur = state.exercises.find((e) => e.source === 'health-daily' && e.date === date);
+    if (kcal < 10) { if (cur) out.drop.push(date); continue; }
+    if (cur && cur.kcal === kcal && cur.steps === steps && cur.ratio === ratio) continue;
+    out.put.push({ date, name: '생활 움직임', minutes: 0, kcal, method: '워치 활동 칼로리', source: 'health-daily',
+      steps, stepsWorkout: Math.round(stepsW), active: Math.round(active), activeWorkout: Math.round(activeW), baseline: Math.round(baseline), ratio });
+  }
+  return out;
+}

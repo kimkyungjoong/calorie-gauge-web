@@ -1,11 +1,11 @@
 import {
   ACTIVITY, DEFAULT_RATE, courseOptions, courseDay, macroTargets, exerciseCalc, gaugeState, addDays,
-  dayStatus, estimateAdjust, KCAL_PER_KG, delayDays, suggestFoods, weekStart, tdee, dayNum, validBodyFat, navyBodyFat, BODY_TYPES,
+  dayStatus, estimateAdjust, KCAL_PER_KG, bmr, activityFactor, dateCourse, walkMinutes, delayDays, suggestFoods, weekStart, tdee, dayNum, validBodyFat, navyBodyFat, BODY_TYPES,
 } from './calc.js';
 import { EXERCISES } from './exercises.js';
 import { loadFoodDb, search as searchDb, nutrition as dbNutrition, isRaw } from './fooddb.js';
 import * as healthLink from './health.js';
-import { planImport, WORKOUT_KO, weightIgnoreKey } from './healthImport.js';
+import { planImport, planDaily, dailyIgnoreKey, dailyKcal, WORKOUT_KO, weightIgnoreKey } from './healthImport.js';
 
 // ---------- 저장 (브라우저 localStorage, 로그인 없음) ----------
 const KEY = 'calorie-gauge.v1';
@@ -117,9 +117,48 @@ function weeklyStats() {
 }
 
 // ---------- 온보딩 ----------
-function startOnboarding(fromProfile) {
+function startOnboarding(fromProfile, course) {
   const p = fromProfile || { sex: 'male', age: '', height: '', weight: '', activity: 'light' };
-  ui.onboard = { step: 1, p: { ...p }, target: '', options: null, error: '', rate: null };
+  // 고치기로 들어오면 지금 목표 몸무게를 미리 채운다
+  const target = course ? (course.goal === 'maintain' ? course.startWeight : course.targetWeight) : '';
+  ui.onboard = { step: 1, p: { ...p }, target, options: null, error: '', rate: null, endDate: course?.endDate || '', dateOpt: null };
+}
+// 홈 코스 카드를 누르면: 신체 정보는 그대로 두고 코스 고르는 화면으로 바로
+function editCourse() {
+  startOnboarding(S.profile, S.course);
+  const o = ui.onboard;
+  o.backTab = 'home'; // 취소하면 홈으로
+  o.target = Number(o.target);
+  o.options = courseOptions(o.p, o.target);
+  if (o.endDate) { o.dateOpt = dateCourse(o.p, o.target, o.endDate, today()); o.rate = o.dateOpt.ok ? 'date' : null; }
+  const rates = o.options.options.map((c) => c.rate);
+  if (o.rate !== 'date') o.rate = rates.includes(S.course.rate) ? S.course.rate : rates.includes(DEFAULT_RATE) ? DEFAULT_RATE : rates[rates.length - 1] ?? null;
+  o.step = 2;
+}
+function setCourseDate(v) {
+  const o = ui.onboard;
+  o.endDate = v;
+  o.dateOpt = v ? dateCourse(o.p, o.target, v, today()) : null;
+  o.rate = o.dateOpt?.ok ? 'date' : (o.rate === 'date' ? null : o.rate);
+}
+// 날짜 코스 카드 안의 안내
+function dateGuide(o) {
+  const d = o.dateOpt;
+  if (!d) return '<p class="muted">목표 날짜를 고르면, 그때까지 닿으려면 하루에 얼마나 먹고 움직여야 하는지 알려 드립니다.</p>';
+  if (!d.ok) {
+    return `<p class="error">${esc(d.reason)}</p>${d.earliest ? `<p class="muted">안전하게 가능한 가장 빠른 날짜는 <strong>${fmtDay(d.earliest)}</strong>입니다.</p>
+      <button type="button" class="small" data-action="course-date-earliest" data-d="${d.earliest}">그 날짜로 정하기</button>` : ''}`;
+  }
+  const maint = r0(d.tdee);
+  const gap = r0(Math.abs(d.intake - d.tdee));
+  const walk = d.exerciseNeeded > 0 ? Math.round(walkMinutes(d.exerciseNeeded, o.p.weight) / 5) * 5 : 0;
+  return `<p>${fmtDay(d.endDate)}까지 <strong>주 ${Math.round(d.rate * 100) / 100}kg</strong>씩 (${d.days}일)</p>
+    <ul class="guide">
+      <li>하루 <strong>${r0(d.intake)} kcal</strong> 드세요 <span class="muted">(유지 칼로리 ${maint}보다 ${gap} ${d.goal === 'loss' ? '적게' : '많이'})</span></li>
+      ${d.exerciseNeeded > 0 ? `<li>식단만으로는 기초대사량 아래라, 매일 운동 <strong>${r0(d.exerciseNeeded)} kcal</strong> 더 필요합니다 <span class="muted">(빠르게 걷기 약 ${walk}분)</span></li>` : ''}
+      <li>운동한 날은 운동한 만큼 더 먹어도 됩니다 <span class="muted">(목표에 자동으로 더해짐)</span></li>
+      <li>마감한 날 목표의 90~105%를 지키면 이 날짜에 맞춰집니다</li>
+    </ul>`;
 }
 
 function renderOnboarding() {
@@ -180,10 +219,18 @@ function renderOnboarding() {
         <p>하루 섭취 목표 <strong>${r0(c.intake)} kcal</strong></p>
         ${c.exerciseNeeded > 0 ? `<p class="muted">식단만으로는 기초대사량 아래로 내려가서, 하루 운동 ${r0(c.exerciseNeeded)} kcal가 더 필요합니다.</p>` : ''}
       </button>`).join('')}
+    ${goal !== 'maintain' && !error ? `
+      <div class="card course${o.rate === 'date' ? ' picked' : ''}" aria-pressed="${o.rate === 'date'}">
+        <div class="between"><strong>날짜로 정하기</strong>${o.dateOpt?.ok ? `<span>약 ${r1(o.dateOpt.weeks)}주</span>` : ''}</div>
+        <label for="course-date">언제까지 ${goal === 'loss' ? '빼고' : '찌우고'} 싶으세요?</label>
+        <input type="date" id="course-date" data-action="course-date" value="${esc(o.endDate)}" min="${addDays(today(), 7)}">
+        ${dateGuide(o)}
+      </div>` : ''}
     <div class="row">
       <button type="button" data-action="onboard-back">뒤로</button>
-      <button class="primary" data-action="start-course" ${options.length ? '' : 'disabled'}>이 코스로 시작</button>
-    </div>`;
+      <button class="primary" data-action="start-course" ${options.length || o.rate === 'date' ? '' : 'disabled'} ${o.rate === null ? 'disabled' : ''}>이 코스로 시작</button>
+    </div>
+    ${S.profile && S.course ? '<button type="button" class="full" data-action="onboard-cancel" style="margin-top:8px">취소 (지금 코스 그대로)</button>' : ''}`;
 }
 
 function submitProfile(form) {
@@ -211,11 +258,11 @@ function submitProfile(form) {
 
 function startCourse() {
   const o = ui.onboard;
-  const c = o.options.options.find((x) => x.rate === o.rate);
+  const c = o.rate === 'date' ? (o.dateOpt?.ok ? o.dateOpt : null) : o.options.options.find((x) => x.rate === o.rate);
   if (!c) return;
   const d = today();
   S.profile = o.p;
-  S.course = { goal: o.options.goal, rate: c.rate, label: c.label, startDate: d, startWeight: o.p.weight, targetWeight: o.target };
+  S.course = { goal: o.options.goal, rate: c.rate, label: c.label, startDate: d, startWeight: o.p.weight, targetWeight: o.target, ...(c.endDate ? { endDate: c.endDate } : {}) };
   S.weights = S.weights.filter((w) => w.date !== d).concat({ date: d, kg: o.p.weight });
   save();
   ui.onboard = null; ui.tab = 'home'; ui.date = d;
@@ -266,8 +313,7 @@ function dashTiles(i) {
   const weekAgo = addDays(today(), -7);
   const past = S.weights.filter((w) => w.date <= weekAgo).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   const diff = past ? kg - past.kg : null;
-  const pct = c.goal === 'maintain' ? null
-    : Math.max(0, Math.min(1, (kg - c.startWeight) / (c.targetWeight - c.startWeight))) * 100;
+  const w = weeklyStats();
   const tile = (label, value, sub, open) => open
     ? `<button type="button" class="tile" data-action="go-log" data-open="${open}"><span class="muted">${label} ›</span><strong>${value}</strong><span class="muted">${sub}</span></button>`
     : `<div class="tile"><span class="muted">${label}</span><strong>${value}</strong><span class="muted">${sub}</span></div>`;
@@ -276,7 +322,7 @@ function dashTiles(i) {
     ${tile(`${day} 남은 칼로리`, remain >= 0 ? `${r0(remain)}` : `+${r0(-remain)}`, remain >= 0 ? `kcal 더 먹을 수 있음` : 'kcal 넘음', 'food')}
     ${tile(`${day} 운동`, r0(i.exTotal), 'kcal 소모', 'exercise')}
     ${tile('지금 몸무게', `${r1(kg)}`, diff === null ? 'kg' : `kg · 일주일 전보다 ${diff > 0 ? '+' : ''}${r1(diff)}`)}
-    ${tile('코스 진행', pct === null ? '유지' : `${r0(pct)}%`, pct === null ? `${r1(kg)}kg 유지 중` : `목표 ${r1(c.targetWeight)}kg`)}
+    ${tile('이번 주 지킴', `${w.now}<small> / ${w.goal}일</small>`, w.streak ? `목표 달성 ${w.streak}주 연속` : '마감한 날 목표의 90~105%')}
   </div>`;
 }
 
@@ -288,21 +334,21 @@ function renderHome() {
   const st = STATUS[i.status];
   let courseCard = '';
   if (c.goal === 'maintain') {
-    courseCard = `<div class="card compact between"><strong>유지 코스</strong><span class="muted">지금 몸무게 ${r1(S.profile.weight)}kg 유지</span></div>`;
+    courseCard = `<button type="button" class="card compact between card-btn" data-action="edit-course"><strong>유지 코스 ›</strong><span class="muted">${r1(c.startWeight)}kg 유지</span></button>`;
   } else {
     const total = c.targetWeight - c.startWeight;
     const done = Math.max(0, Math.min(1, (S.profile.weight - c.startWeight) / total));
     const weeks = Math.abs(total) / c.rate;
-    const closed = courseDates().filter((d) => S.closed[d]).map((d) => { const x = dayInfo(d); return { eaten: x.eaten.kcal, target: x.t.kcal }; });
+    // 늦어지는 날은 지금 코스를 시작한 날부터만 센다(고치기 전 날짜는 그때 코스가 달랐음)
+    const closed = courseDates().filter((d) => d >= c.startDate && S.closed[d]).map((d) => { const x = dayInfo(d); return { eaten: x.eaten.kcal, target: x.t.kcal }; });
     const late = delayDays(c.goal, c.rate, closed);
     courseCard = `
-      <div class="card">
-        <div class="between"><h2>${c.goal === 'loss' ? '감량' : '증량'} · ${esc(c.label)} (주 ${c.rate}kg)</h2><span>${r0(done * 100)}%</span></div>
+      <button type="button" class="card card-btn" data-action="edit-course">
+        <div class="between"><h2>${c.goal === 'loss' ? '감량' : '증량'} · ${esc(c.label)} (주 ${Math.round(c.rate * 100) / 100}kg) ›</h2><span>${r0(done * 100)}%</span></div>
         <div class="progress"><div style="width:${done * 100}%"></div></div>
-        <p class="muted">${r1(c.startWeight)}kg → 지금 ${r1(S.profile.weight)}kg → 목표 ${r1(c.targetWeight)}kg</p>
-        <p class="muted">예상 완료 ${addDays(c.startDate, weeks * 7 + late)}${late >= 0.5 ? ` · 계획보다 ${c.goal === 'loss' ? '더' : '덜'} 먹은 날이 있어 약 ${r0(late)}일 더 걸림` : ''}</p>
+        <p class="muted">시작 ${r1(c.startWeight)}kg → 목표 ${r1(c.targetWeight)}kg · 예상 완료 ${fmtDay(addDays(c.startDate, Math.round(weeks * 7 + late)))}${late >= 0.5 ? ` · 계획보다 ${c.goal === 'loss' ? '더' : '덜'} 먹은 날이 있어 약 ${r0(late)}일 더 걸림` : ''}</p>
         ${need > 0 ? `<p class="muted">이 코스는 하루 운동 ${r0(need)} kcal가 필요합니다. ${dayLabel(ui.date)} ${r0(exTotal)} kcal 했습니다.</p>` : ''}
-      </div>`;
+      </button>`;
   }
   // 남은 게이지 채우기 (마감 전만)
   let suggest = '';
@@ -360,6 +406,8 @@ function renderHome() {
 // 운동 계산 방식 이름을 쉬운 말로 (예전 기록의 'met' 도)
 const METHOD_LABEL = { met: '시간으로 계산', MET: '시간으로 계산', '속도별 MET': '속도로 계산', 심박수: '심박수로 계산', '거리·속도': '거리·속도로 계산', '워치 활동 칼로리': '워치 값', '직접 입력': '직접 입력', '내 운동 비율': '내 운동 비율로 계산' };
 const methodLabel = (m) => METHOD_LABEL[m || 'MET'] || m;
+// 생활 움직임 한 줄 설명: 무엇을 뺐는지 보이게
+const dailyMeta = (e) => [e.stepsWorkout ? `운동 중 ${e.stepsWorkout.toLocaleString()}보 뺌` : '', `(활동 ${r0(e.active)} − 기본 몫 ${r0(e.baseline)})${(e.ratio ?? 1) < 1 ? ` × ${Math.round(e.ratio * 100)}%` : ''}`].filter(Boolean).join(' · ');
 
 // 기록 카드 머리: 누르면 목록을 펼치고 접는다(꺽쇠). 기록이 없으면 접을 게 없어 꺽쇠를 숨김
 function recHead(k, title, kcal, empty) {
@@ -395,8 +443,11 @@ function renderLog() {
     <div class="card" id="exercise">
       ${recHead('exercise', '운동', sum(es, 'kcal'), !es.length)}
       ${!es.length ? '<p class="muted empty">아직 운동 기록이 없습니다.</p>'
-        : !ui.rec.exercise ? `<p class="rec-sum">${es.map((e) => `${esc(e.name)} ${e.minutes}분`).join(' · ')}</p>`
-        : `<ul class="list rec">${es.map((e) => `
+        : !ui.rec.exercise ? `<p class="rec-sum">${es.map((e) => e.source === 'health-daily' ? `${esc(e.name)} ${r0(e.kcal)} kcal` : `${esc(e.name)} ${e.minutes}분`).join(' · ')}</p>`
+        : `<ul class="list rec">${es.map((e) => e.source === 'health-daily' ? `
+        <li><span class="rec-main"><span class="rec-name">${esc(e.name)}${e.steps != null ? ` <span class="rec-amt">${e.steps.toLocaleString()}보</span>` : ''} <span class="tag">워치에서 가져옴</span></span>
+        <span class="rec-meta"><b>${r0(e.kcal)} kcal</b> · ${dailyMeta(e)}</span></span>
+        ${del('del-ex', e.id)}</li>` : `
         <li><span class="rec-main"><span class="rec-name">${esc(e.name)} <span class="rec-amt">${e.minutes}분${e.distanceKm ? ` · ${r1(e.distanceKm)}km` : ''}${e.hr ? ` · 심박 ${e.hr}` : ''}</span>${e.source === 'health' ? ' <span class="tag">워치에서 가져옴</span>' : ''}</span>
         <span class="rec-meta"><b>${r0(e.kcal)} kcal</b> · ${esc(methodLabel(e.method))}</span></span>
         ${del('del-ex', e.id)}</li>`).join('')}</ul>`}
@@ -868,23 +919,45 @@ function renderMe() {
 
 // ---------- 워치·건강 앱 연동 (4단계, 폰 앱에서만 보임) ----------
 // 읽은 운동·몸무게 중 넣을 것을 planImport 로 고르고, '기록에 넣기' 또는 자동 가져오기로 앱 기록에 넣는다.
+// 생활 움직임에서 빼는 기본 몫: 활동량 계수에 이미 든 일상 움직임. 계수 1.2(앉아서 일함)면 기초대사량의 10%
+// (계수 − 1 중 0.1 은 먹은 걸 소화하는 데 쓰는 몫으로 보고 뺀다)
+const dailyBaseline = (d) => { const p = profileAt(d); return bmr(p) * Math.max(0, activityFactor(p.activity) - 1.1); };
+const dailyOn = () => S.settings?.healthDaily !== false;
+const dailyRatio = () => S.settings?.healthDailyRatio ?? 0.7; // 워치 칼로리는 추정이라 기본 70%만 반영
 function healthPlan(data) {
-  return planImport(S, data, { profileAt, today: today() });
+  const plan = planImport(S, data, { profileAt, today: today() });
+  plan.daily = dailyOn() ? planDaily(S, data, { today: today(), baselineOf: dailyBaseline, extraIds: plan.exercises.map((e) => e.healthId), ratio: dailyRatio() }) : { put: [], drop: [] };
+  return plan;
 }
+const planCount = (plan) => plan.exercises.length + plan.weights.length + plan.daily.put.length + plan.daily.drop.length;
 function applyHealthPlan(plan) {
   for (const e of plan.exercises) S.exercises.push({ id: uid(), ...e });
   for (const w of plan.weights) S.weights = S.weights.filter((x) => x.date !== w.date).concat(w);
+  const touched = new Set([...plan.daily.put.map((x) => x.date), ...plan.daily.drop]);
+  S.exercises = S.exercises.filter((e) => !(e.source === 'health-daily' && touched.has(e.date)));
+  for (const x of plan.daily.put) S.exercises.push({ id: uid(), ...x });
   if (plan.weights.length) syncWeight();
   save();
-  return `워치에서 운동 ${plan.exercises.length}건·몸무게 ${plan.weights.length}건을 기록에 넣었습니다`;
+  const parts = [plan.exercises.length && `운동 ${plan.exercises.length}건`, plan.weights.length && `몸무게 ${plan.weights.length}건`, plan.daily.put.length && `생활 움직임 ${plan.daily.put.length}일`].filter(Boolean);
+  return parts.length ? `워치에서 ${parts.join('·')}을 기록에 넣었습니다` : '워치 기록을 맞췄습니다';
 }
+let healthAutoAt = 0;
 async function healthAutoImport() {
+  if (Date.now() - healthAutoAt < 60 * 1000) return; // 앱을 자주 오가도 1분에 한 번만
+  healthAutoAt = Date.now();
   try {
-    const data = await healthLink.readRecent(7);
+    // 읽는 종류가 늘었으면(걸음·활동 칼로리) 권한을 한 번 더 묻는다. iOS 는 새 종류만 묻는다
+    if ((S.settings?.healthTypes || 1) < healthLink.READ_TYPES_VERSION) {
+      await healthLink.connect();
+      S.settings = { ...(S.settings || {}), healthTypes: healthLink.READ_TYPES_VERSION }; save();
+    }
+    const data = await healthLink.readAll(7);
     const plan = healthPlan(data);
-    if (!plan.exercises.length && !plan.weights.length) return;
+    if (!planCount(plan)) return;
     const msg = applyHealthPlan(plan);
-    render(); toast(msg);
+    render();
+    // 생활 움직임 숫자만 바뀐 경우(오늘 걸을수록 늘어남)는 조용히 반영
+    if (plan.exercises.length || plan.weights.length) toast(msg);
   } catch { /* 권한이 없거나 건강 앱이 없으면 조용히 넘어감 — 손 입력은 그대로 */ }
 }
 function healthCard() {
@@ -894,11 +967,11 @@ function healthCard() {
   const plan = h.data ? healthPlan(h.data) : null;
   const planBox = plan ? `
       <div class="photo-box">
-        <strong>기록에 넣을 것: 운동 ${plan.exercises.length}건 · 몸무게 ${plan.weights.length}건</strong>
-        <ul class="list">${plan.exercises.map((e) => `<li><span>${e.date.slice(5)} ${esc(e.name)} ${e.minutes}분<br><span class="muted">${esc(e.method)}${e.note ? ` · ${esc(e.note)}` : ''}</span></span><span>${r0(e.kcal)} kcal</span></li>`).join('')}${plan.weights.map((w) => `<li><span>${w.date.slice(5)} 몸무게</span><span>${r1(w.kg)} kg</span></li>`).join('')}</ul>
+        <strong>기록에 넣을 것: 운동 ${plan.exercises.length}건 · 몸무게 ${plan.weights.length}건${plan.daily.put.length ? ` · 생활 움직임 ${plan.daily.put.length}일` : ''}</strong>
+        <ul class="list">${plan.exercises.map((e) => `<li><span>${e.date.slice(5)} ${esc(e.name)} ${e.minutes}분<br><span class="muted">${esc(e.method)}${e.note ? ` · ${esc(e.note)}` : ''}</span></span><span>${r0(e.kcal)} kcal</span></li>`).join('')}${plan.weights.map((w) => `<li><span>${w.date.slice(5)} 몸무게</span><span>${r1(w.kg)} kg</span></li>`).join('')}${plan.daily.put.map((x) => `<li><span>${x.date.slice(5)} 생활 움직임<br><span class="muted">${dailyMeta(x)}</span></span><span>${r0(x.kcal)} kcal</span></li>`).join('')}</ul>
         ${plan.already ? `<p class="muted">이미 기록에 있거나 지운 것 ${plan.already}건은 다시 넣지 않습니다.</p>` : ''}
         ${plan.skipped.length ? `<p class="muted">넣지 않는 것: ${plan.skipped.map((s) => `${esc(s.label)}(${esc(s.reason)})`).join(', ')}</p>` : ''}
-        ${plan.exercises.length || plan.weights.length ? '<button class="primary full" data-action="health-import">기록에 넣기</button>' : ''}
+        ${planCount(plan) ? '<button class="primary full" data-action="health-import">기록에 넣기</button>' : ''}
       </div>` : '';
   const list = h.data ? `${planBox}
       <details class="sub info"><summary>읽어 온 원본 보기 (운동 ${h.data.workouts.length} · 몸무게 ${h.data.weights.length})</summary>
@@ -912,7 +985,10 @@ function healthCard() {
     <div class="card" id="health-link">
       <h2>${healthLink.platform() === 'ios' ? 'Apple 건강' : 'Health Connect'} 연결</h2>
       <p class="muted">워치의 최근 7일 운동·몸무게를 가져옵니다. 손으로 넣은 같은 운동은 겹치지 않게 뺍니다.</p>
-      <label class="switch-row"><span>앱을 열 때 자동으로 가져오기</span><input type="checkbox" class="switch" data-action="health-auto" ${S.settings?.healthAuto ? 'checked' : ''}></label>
+      <label class="switch-row"><span>앱을 열거나 돌아올 때 자동으로 가져오기</span><input type="checkbox" class="switch" data-action="health-auto" ${S.settings?.healthAuto ? 'checked' : ''}></label>
+      <label class="switch-row"><span>생활 움직임 더하기<br><span class="muted">운동 밖에서 걷고 움직인 활동 칼로리</span></span><input type="checkbox" class="switch" data-action="health-daily" ${dailyOn() ? 'checked' : ''}></label>
+      ${dailyOn() ? `<label class="switch-row"><span>생활 움직임 반영<br><span class="muted">워치 칼로리는 추정값이라 일부만 더할 수 있습니다</span></span>
+        <select data-action="daily-ratio" style="width:auto">${[1, 0.7, 0.5].map((r) => `<option value="${r}" ${r === dailyRatio() ? 'selected' : ''}>${r * 100}%</option>`).join('')}</select></label>` : ''}
       ${h.msg ? `<p class="${h.err ? 'error' : 'muted'}">${esc(h.msg)}</p>` : ''}
       <button class="primary full" data-action="health-read" ${h.busy ? 'disabled' : ''}>지금 가져오기</button>
       <button class="link small-link" data-action="health-test-weight" ${h.busy ? 'disabled' : ''}>예시 몸무게 넣기 (시험용)</button>
@@ -931,7 +1007,7 @@ async function healthRun(job) {
       ui.health.msg = '운동·몸무게 읽기를 허용하지 않아 읽지 않았습니다. 손으로 넣는 기록은 그대로 쓸 수 있습니다.';
       return;
     }
-    ui.health.data = await healthLink.readRecent(7);
+    ui.health.data = await healthLink.readAll(7);
     ui.health.msg = ui.health.data.errors.length ? '일부만 읽었습니다' : '읽기 완료';
   } catch (e) {
     ui.health.msg = String(e?.message || e);
@@ -1028,6 +1104,14 @@ $app.addEventListener('change', (e) => {
     S.settings = { ...(S.settings || {}), weeklyGoal: Number(e.target.value) };
     save(); render();
   }
+  if (e.target.matches('[data-action="course-date"]')) { setCourseDate(e.target.value); render(); return; }
+  if (e.target.matches('[data-action="daily-ratio"]')) {
+    // 이미 넣은 생활 움직임도 새 비율로 다시 계산 (읽어 온 활동·기본 몫이 줄에 남아 있어 다시 안 읽어도 됨)
+    const ratio = Number(e.target.value);
+    S.settings = { ...(S.settings || {}), healthDailyRatio: ratio };
+    S.exercises = S.exercises.map((x) => (x.source === 'health-daily' ? { ...x, ratio, kcal: dailyKcal(x.active, x.baseline, ratio) } : x)).filter((x) => x.source !== 'health-daily' || x.kcal >= 10);
+    save(); render(); toast(`생활 움직임을 ${ratio * 100}%만 반영해 목표를 다시 계산했습니다`);
+  }
 });
 
 $app.addEventListener('click', (e) => {
@@ -1046,9 +1130,11 @@ $app.addEventListener('click', (e) => {
       break;
     }
     case 'pick-course': ui.onboard.rate = Number(b.dataset.rate); break;
+    case 'course-date-earliest': setCourseDate(b.dataset.d); break;
+    case 'edit-course': editCourse(); window.scrollTo(0, 0); break;
     case 'onboard-back': ui.onboard.step = 1; break;
     case 'toggle-rec': ui.rec[b.dataset.k] = !ui.rec[b.dataset.k]; break;
-    case 'onboard-cancel': ui.onboard = null; ui.tab = 'me'; break;
+    case 'onboard-cancel': ui.tab = ui.onboard?.backTab || 'me'; ui.onboard = null; break;
     case 'body-type': {
       $app.querySelector('#bodyFat').value = b.dataset.bf;
       $app.querySelectorAll('[data-action=body-type]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
@@ -1141,6 +1227,7 @@ $app.addEventListener('click', (e) => {
     case 'del-meal': S.meals = S.meals.filter((m) => m.id !== id); save(); render(); toast('삭제했습니다'); return;
     case 'del-ex': {
       const ex = S.exercises.find((x) => x.id === id);
+      if (ex?.source === 'health-daily') S.healthIgnored = [...(S.healthIgnored || []), dailyIgnoreKey(ex.date)]; // 지운 날은 다시 안 넣음
       if (ex?.healthId) S.healthIgnored = [...(S.healthIgnored || []), ex.healthId]; // 워치에서 온 건 지우면 다시 안 가져옴
       S.exercises = S.exercises.filter((x) => x.id !== id); save(); render(); toast('삭제했습니다'); return;
     }
@@ -1166,6 +1253,14 @@ $app.addEventListener('click', (e) => {
       const msg = applyHealthPlan(plan);
       ui.health.msg = msg;
       render(); toast(msg);
+      return;
+    }
+    case 'health-daily': {
+      S.settings = { ...(S.settings || {}), healthDaily: b.checked };
+      if (!b.checked) S.exercises = S.exercises.filter((e) => e.source !== 'health-daily');
+      save(); render();
+      toast(b.checked ? '다음에 워치 기록을 가져올 때 생활 움직임도 더합니다' : '생활 움직임을 빼고 목표를 다시 계산했습니다');
+      if (b.checked && S.settings?.healthAuto) { healthAutoAt = 0; healthAutoImport(); }
       return;
     }
     case 'health-auto': S.settings = { ...(S.settings || {}), healthAuto: b.checked }; save(); toast(b.checked ? '앱을 열 때 워치 기록을 자동으로 가져옵니다' : '자동 가져오기를 껐습니다'); return;
@@ -1281,6 +1376,11 @@ function checkNewDay() {
   toast(`날짜가 바뀌어 오늘(${t.slice(5)}) 화면으로 넘어왔습니다`);
   if (healthLink.isNative() && S.settings?.healthAuto && S.course) healthAutoImport();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkNewDay(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  checkNewDay();
+  // 앱으로 돌아올 때마다 워치 기록도 맞춘다(방금 끝낸 운동·오늘 걸음이 바로 들어오게)
+  if (healthLink.isNative() && S.settings?.healthAuto && S.course) healthAutoImport();
+});
 window.addEventListener('focus', checkNewDay);
 setInterval(checkNewDay, 60 * 1000);
