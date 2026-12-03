@@ -1022,10 +1022,15 @@ async function healthRun(job) {
 function render() {
   if (!S.profile || !S.course) { if (!ui.onboard) startOnboarding(); }
   if (ui.onboard) {
+    wasOnboarding = true;
     $tabs.hidden = true;
     $app.innerHTML = renderOnboarding();
     return;
   }
+  // 코스 화면 → 홈으로 넘어올 때 탭 바가 '이 코스로 시작' 버튼 자리에 새로 나타난다.
+  // 버튼을 두 번 누르면 두 번째 탭이 달력 탭에 들어가서, 나타난 직후 잠깐은 탭 누름을 무시한다.
+  if (wasOnboarding) tabsShownAt = performance.now(); // 앱을 처음 열 때는 무시하지 않음
+  wasOnboarding = false;
   $tabs.hidden = false;
   $tabs.querySelectorAll('button').forEach((b) => { if (b.dataset.tab === ui.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   $app.innerHTML = ui.tab === 'home' ? renderHome() : ui.tab === 'log' ? renderLog() : ui.tab === 'cal' ? renderCal() : renderMe();
@@ -1070,9 +1075,10 @@ function addMeal(food, qty, slot, amount) {
 }
 
 // ---------- 이벤트 ----------
+let tabsShownAt = -Infinity, wasOnboarding = false; // performance.now() 는 페이지를 열 때 0부터라 처음엔 -Infinity
 $tabs.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]');
-  if (!b) return;
+  if (!b || performance.now() - tabsShownAt < 600) return;
   ui.tab = b.dataset.tab; ui.pick = null;
   render(); window.scrollTo(0, 0);
 });

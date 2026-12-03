@@ -57,7 +57,10 @@ ul.guide li { margin: 4px 0; }
 button.card-btn { display: block; width: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
 button.card-btn.between { display: flex; }
 button.card-btn:active { background: var(--track); }
-.course .tag { font-size: 12px; color: var(--accent); font-weight: 600; margin-left: 6px; }
+.course .tag { font-size: 12px; color: var(--accent); font-weight: 600; margin-left: 6px; white-space: nowrap; }
+/* 코스 카드 머리: 오른쪽 기간은 한 줄로, 좁으면 왼쪽 이름이 줄바꿈 */
+.course .between { gap: 8px; align-items: flex-start; }
+.course .between > span { white-space: nowrap; flex: none; }
 
 .datebar { display: flex; align-items: center; justify-content: space-between; }
 .datebar strong { font-size: 16px; }
