@@ -204,6 +204,7 @@ ul.list li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .stat { background: var(--bg); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .stat .muted { font-size: 13px; }
 .stat strong { font-size: 18px; }
+.stat .stat-sub { font-size: 12px; line-height: 1.4; }
 .course-line { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .weight-row { display: flex; gap: 8px; margin-top: 6px; }
 .weight-row input { flex: 1; }

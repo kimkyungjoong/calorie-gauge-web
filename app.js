@@ -903,8 +903,10 @@ function monthSummary() {
   const infos = ds.map(dayInfo);
   const closed = infos.filter((i) => i.closed && i.ms.length);
   const exSum = infos.reduce((a, i) => a + i.exTotal, 0);
+  const dailySum = infos.reduce((a, i) => a + sum(i.es.filter((e) => e.source === 'health-daily'), 'kcal'), 0); // 생활 움직임 몫
+  const perDay = (x) => r0(x / infos.length);
   const avg = (arr, f) => arr.reduce((a, x) => a + f(x), 0) / arr.length;
-  const stat = (label, value) => `<div class="stat"><span class="muted">${label}</span><strong>${value}</strong></div>`;
+  const stat = (label, value, sub = '') => `<div class="stat"><span class="muted">${label}</span><strong>${value}</strong>${sub ? `<small class="stat-sub">${sub}</small>` : ''}</div>`;
   if (!closed.length) {
     return `<div class="card"><h2>${Number(ui.month.slice(5))}월 요약</h2><p class="muted">마감한 날이 생기면 평균과 예상 몸무게 변화를 보여 드립니다. 이달 운동 ${r0(exSum)} kcal.</p></div>`;
   }
@@ -912,15 +914,16 @@ function monthSummary() {
   const balance = closed.reduce((a, i) => a + i.eaten.kcal - (tdee(i.p) + i.exTotal), 0);
   const expectKg = balance / KCAL_PER_KG;
   const ws = S.weights.filter((w) => w.date.startsWith(ui.month)).sort((a, b) => a.date.localeCompare(b.date));
+  const counts = { ok: 0, over: 0, under: 0 }; closed.forEach((i) => { if (counts[i.status] !== undefined) counts[i.status] += 1; });
   const real = ws.length >= 2 ? ws.at(-1).kg - ws[0].kg : null;
   const sg = (x, f) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${f(Math.abs(x))}`;
   return `<div class="card">
     <div class="card-head"><h2>${Number(ui.month.slice(5))}월 요약</h2><span class="muted">마감 ${closed.length}일</span></div>
     <div class="stats">
-      ${stat('하루 평균 먹은 것', `${r0(avg(closed, (i) => i.eaten.kcal))} <small>/ ${r0(avg(closed, (i) => i.t.kcal))}</small>`)}
-      ${stat('하루 평균 단백질', `${r0(avg(closed, (i) => i.eaten.protein))} <small>/ ${r0(avg(closed, (i) => i.t.protein))}g</small>`)}
-      ${stat('이달 운동', `${r0(exSum)} <small>kcal</small>`)}
-      ${stat('지킨 날', `${closed.filter((i) => i.status === 'ok').length} <small>/ ${closed.length}일</small>`)}
+      ${stat('하루 평균 먹은 것', `${r0(avg(closed, (i) => i.eaten.kcal)).toLocaleString()} <small>/ ${r0(avg(closed, (i) => i.t.kcal)).toLocaleString()} kcal</small>`, '먹은 것 / 먹어도 되는 양 (마감한 날)')}
+      ${stat('하루 평균 단백질', `${r0(avg(closed, (i) => i.eaten.protein))} <small>/ ${r0(avg(closed, (i) => i.t.protein))} g</small>`, '먹은 것 / 목표 (마감한 날)')}
+      ${stat('하루 평균 운동', `${perDay(exSum).toLocaleString()} <small>kcal</small>`, `${dailySum ? `운동 ${perDay(exSum - dailySum).toLocaleString()} · 생활 움직임 ${perDay(dailySum).toLocaleString()}<br>` : ''}이달 합계 ${r0(exSum).toLocaleString()} kcal (${infos.length}일)`)}
+      ${stat('마감한 날', `${closed.length} <small>일</small>`, `지킴 ${counts.ok} · 초과 ${counts.over} · 부족 ${counts.under}`)}
     </div>
     <p class="muted">먹은 양으로 본 예상 ${sg(expectKg, r1)}kg (${sg(balance, r0)} kcal)${real === null ? ' · 몸무게를 두 번 이상 재면 실제와 비교합니다' : ` · 실제 ${sg(real, r1)}kg (${fmtDay(ws[0].date)}~)`}</p>
   </div>`;
