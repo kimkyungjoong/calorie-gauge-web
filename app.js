@@ -9,7 +9,7 @@ import { planImport, planDaily, dailyIgnoreKey, dailyKcal, WORKOUT_KO, weightIgn
 
 // ---------- 저장 (브라우저 localStorage, 로그인 없음) ----------
 const KEY = 'calorie-gauge.v1';
-const empty = () => ({ profile: null, course: null, weights: [], foods: [], meals: [], exercises: [], customEx: [], closed: {}, adjusts: [], settings: { weeklyGoal: 5 }, healthIgnored: [] });
+const empty = () => ({ profile: null, course: null, weights: [], foods: [], meals: [], exercises: [], customEx: [], sets: [], closed: {}, adjusts: [], settings: { weeklyGoal: 5 }, healthIgnored: [] });
 function load() {
   try { return { ...empty(), ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { return empty(); }
 }
@@ -484,17 +484,17 @@ function renderLog() {
     ${dateBar()}
     <div class="card" id="food">
       ${recHead('food', '먹은 것', sum(ms, 'kcal'), !ms.length)}
-      ${!ms.length ? '<p class="muted empty">아직 먹은 기록이 없습니다.</p><div class="card-foot"><button class="small" data-action="copy-yesterday">전날 식단 복사</button></div>'
+      ${!ms.length ? `<p class="muted empty">아직 먹은 기록이 없습니다.</p>${copyFoot()}`
         : !ui.rec.food ? `<p class="rec-sum">${SLOTS.filter((s) => ms.some((m) => m.slot === s)).map((s) => `${s} ${r0(sum(ms.filter((m) => m.slot === s), 'kcal'))}`).join(' · ')} kcal</p>`
         : `${SLOTS.map((s) => {
         const items = ms.filter((m) => m.slot === s);
         if (!items.length) return '';
-        return `<div class="slot"><div class="slot-head"><span>${s}</span><span>${r0(sum(items, 'kcal'))} kcal</span></div><ul class="list rec">${items.map((m) => `
+        return `<div class="slot"><div class="slot-head"><span>${s} <button type="button" class="link set-save" data-action="save-set" data-slot="${s}">묶음으로 저장</button></span><span>${r0(sum(items, 'kcal'))} kcal</span></div><ul class="list rec">${items.map((m) => `
           <li><span class="rec-main"><span class="rec-name">${esc(m.name)}${m.amount ? ` <span class="rec-amt">${esc(m.amount)}</span>` : m.qty !== 1 ? ` <span class="rec-amt">×${r1(m.qty)}</span>` : ''}</span>
           <span class="rec-meta"><b>${r0(m.kcal)} kcal</b> · 탄 ${r0(m.carb)} · 단 ${r0(m.protein)} · 지 ${r0(m.fat)}g</span></span>
           ${del('del-meal', m.id)}</li>`).join('')}</ul></div>`;
       }).join('')}
-      <div class="card-foot"><button class="small" data-action="copy-yesterday">전날 식단 복사</button></div>`}
+      ${copyFoot()}`}
     </div>
 
     <div class="card" id="exercise">
@@ -513,6 +513,7 @@ function renderLog() {
     <div class="card" id="food-add">
       <h2>음식 추가</h2>
       ${photoCard()}
+      ${S.sets?.length ? `<label>묶음 (누르면 아래 끼니에 한 번에 추가)</label><div class="favs sets">${S.sets.map((g) => `<button type="button" class="small" data-action="add-set" data-id="${g.id}">+ ${esc(g.name)} <span class="muted">${g.items.length}개 · ${r0(sum(g.items, 'kcal'))}</span></button>`).join('')}</div>` : ''}
       ${favs.length ? `<label>자주 먹는 음식 (누르면 바로 추가)</label><div class="favs">${favs.map((f) => `<button type="button" class="small" data-action="add-fav" data-id="${f.id}">+ ${esc(f.name)}</button>`).join('')}</div>` : ''}
       <form data-form="add-meal" autocomplete="off">
         <label for="food-name">음식 이름</label>
@@ -549,6 +550,9 @@ function renderLog() {
         <li><span>${esc(f.name)} <span class="muted">${esc(f.unit)} · ${r0(f.kcal)} kcal</span></span>
         <span><button class="link" data-action="fav" data-id="${f.id}" aria-label="즐겨찾기">${f.fav ? '★' : '☆'}</button>
         <button class="link" data-action="del-food" data-id="${f.id}">삭제</button></span></li>`).join('')}</ul></details>` : ''}
+      ${S.sets?.length ? `<details class="sub" data-k="my-sets" ${ui.setsOpen ? 'open' : ''}><summary>묶음 관리 (${S.sets.length})</summary><ul class="list">${S.sets.map((g) => `
+        <li><span>${esc(g.name)} <span class="muted">${g.items.map((m) => esc(m.name)).join(' · ')} · ${r0(sum(g.items, 'kcal'))} kcal</span></span>
+        <span><button class="link" data-action="del-set" data-id="${g.id}">삭제</button></span></li>`).join('')}</ul></details>` : ''}
       <details class="sub info">
         <summary>음식 정보 출처</summary>
         <p class="muted">음식 검색 출처: 식품의약품안전처 식품영양성분 데이터베이스 (음식 DB 2026-08-28판, 일반 음식 2,073개 · 프랜차이즈 메뉴 15,225개), 농촌진흥청 국립식량과학원 국가표준식품성분 DB 10.4 (원재료 3,366개), 식품의약품안전처 가공식품 중 프로틴·단백질 음료와 파우더 1,430개 (2026-12-03 수집, 포장 표기 기준), 같은 가공식품 중 빵·디저트·음료 2,256개 (2026-12-04 수집). '대표값'은 같은 음식의 여러 매장 메뉴·포장 제품 영양값의 가운데값(중앙값)입니다(입력이 빠진 제품은 뺌).</p>
@@ -1032,7 +1036,7 @@ window.addEventListener('pagehide', statsEnd);
 // ---------- 백업 ----------
 // 기록 전체(S)를 JSON 파일 하나로. 폰 앱은 공유 창(파일에 저장·에어드롭 등), 브라우저는 내려받기.
 const BACKUP_APP = 'calorie-gauge';
-const LIST_KEYS = ['weights', 'foods', 'meals', 'exercises', 'customEx', 'adjusts', 'healthIgnored'];
+const LIST_KEYS = ['weights', 'foods', 'meals', 'exercises', 'customEx', 'sets', 'adjusts', 'healthIgnored'];
 function backupCounts(d) {
   return `식단 ${d.meals?.length || 0} · 운동 ${d.exercises?.length || 0} · 몸무게 ${d.weights?.length || 0} · 내 음식 ${d.foods?.length || 0}`;
 }
@@ -1222,6 +1226,14 @@ function goHome(msg) {
   window.scrollTo(0, 0);
   toast(msg);
 }
+// 전날 식단 복사: 통째로 + 전날 먹은 끼니별로
+function copyFoot() {
+  const prev = mealsOn(addDays(ui.date, -1));
+  if (!prev.length) return '<div class="card-foot"><button class="small" data-action="copy-yesterday">전날 식단 복사</button></div>';
+  const slots = SLOTS.filter((s) => prev.some((m) => m.slot === s));
+  return `<div class="card-foot copy-foot"><span class="muted">전날 식단 복사</span><button class="small" data-action="copy-yesterday">전체</button>${slots.length > 1 ? slots.map((s) => `<button class="small" data-action="copy-yesterday" data-slot="${s}">${s}</button>`).join('') : ''}</div>`;
+}
+const curSlot = () => $app.querySelector('[data-form=add-meal] [name=slot]')?.value || defaultSlot();
 // 기록 탭에서 넣은 뒤엔 기록 탭에 머문다 (이어서 더 넣을 수 있게). 안내에 남은 칼로리를 붙인다
 function stayLog(msg) {
   ui.tab = 'log';
@@ -1233,7 +1245,7 @@ function stayLog(msg) {
 }
 const kcalTxt = (k) => `${r0(k)} kcal`;
 const rateTxt = (r) => Math.round(r * 100) / 100; // 주 kg: 날짜 맞춤은 0.4761… 처럼 길어져 소수점 둘째 자리까지
-// from: 어디서 골랐는지(음식 이름 통계용). 'typical'·'db'·'raw'·'franchise'·'product'·'photo'·'my'·'manual'·'quick'·'fav'·'suggest'
+// from: 어디서 골랐는지(음식 이름 통계용). 'typical'·'db'·'raw'·'franchise'·'product'·'photo'·'my'·'manual'·'quick'·'fav'·'suggest'·'set'(묶음)
 const dbFrom = (it) => ({ 대표값: 'typical', 원재료: 'raw', 프랜차이즈: 'franchise', 가공식품: 'product' })[it[8]] || 'db';
 function addMeal(food, qty, slot, amount, from) {
   if (from) foodStat(food.name, from, slot);
@@ -1296,6 +1308,7 @@ $tabs.addEventListener('click', (e) => {
 
 $app.addEventListener('toggle', (e) => {
   if (e.target.dataset?.k === 'data-box') { ui.dataOpen = e.target.open; return; } // 백업 저장 뒤 다시 그려도 펼친 채
+  if (e.target.dataset?.k === 'my-sets') { ui.setsOpen = e.target.open; return; }
   if (e.target.dataset?.k !== 'my-foods') return;
   ui.foodsOpen = e.target.open;
   if (!e.target.open) ui.foodOrder = null; // 접었다 다시 펴면 별표 먼저 순서로
@@ -1453,6 +1466,33 @@ $app.addEventListener('click', (e) => {
       toast(k ? `오늘부터 목표를 하루 ${k > 0 ? '+' : ''}${r0(k)} kcal 보정합니다` : '보정을 껐습니다');
       return;
     }
+    case 'save-set': {
+      const sl = b.dataset.slot, items = mealsOn(ui.date).filter((m) => m.slot === sl);
+      if (!items.length) return;
+      const name = (prompt(`${sl} ${items.length}개를 묶음으로 저장합니다. 이름을 정해 주세요.`, `${sl} 묶음`) || '').trim().slice(0, 20);
+      if (!name) return;
+      const set = { id: uid(), name, items: items.map(({ name: n, qty, amount, kcal, carb, protein, fat }) => ({ name: n, qty, amount, kcal, carb, protein, fat })) };
+      const had = (S.sets || []).some((g) => g.name === name);
+      S.sets = (S.sets || []).filter((g) => g.name !== name).concat(set); save();
+      const y = window.scrollY; render(); window.scrollTo(0, y);
+      toast(`묶음 '${name}' ${had ? '바꿨습니다' : '저장했습니다'} (${set.items.length}개 · ${kcalTxt(sum(set.items, 'kcal'))})`); return;
+    }
+    case 'add-set': {
+      const g = (S.sets || []).find((x) => x.id === id); if (!g) return;
+      const sl = curSlot();
+      g.items.forEach((m) => foodStat(m.name, 'set', sl));
+      S.meals.push(...g.items.map((m) => ({ ...m, id: uid(), date: ui.date, slot: sl })));
+      save();
+      ui.rec.food = true;
+      return stayLog(`${sl}에 '${g.name}' ${g.items.length}개 추가 (${kcalTxt(sum(g.items, 'kcal'))})`);
+    }
+    case 'del-set': {
+      const g = (S.sets || []).find((x) => x.id === id);
+      S.sets = (S.sets || []).filter((x) => x.id !== id); save();
+      if (!S.sets.length) ui.setsOpen = false;
+      const y = window.scrollY; render(); window.scrollTo(0, y);
+      toast(`묶음 '${g?.name || ''}'을 지웠습니다`); return;
+    }
     case 'del-meal': S.meals = S.meals.filter((m) => m.id !== id); save(); render(); toast('삭제했습니다'); return;
     case 'del-ex': {
       const ex = S.exercises.find((x) => x.id === id);
@@ -1474,11 +1514,12 @@ $app.addEventListener('click', (e) => {
       toast(`${f?.name || '음식'}: 내 음식에서 삭제했습니다`); return;
     }
     case 'copy-yesterday': {
-      const prev = mealsOn(addDays(ui.date, -1));
-      if (!prev.length) { toast('전날 식단 기록이 없습니다', 'err'); return; }
+      const sl = b.dataset.slot;
+      const prev = mealsOn(addDays(ui.date, -1)).filter((m) => !sl || m.slot === sl);
+      if (!prev.length) { toast(`전날 ${sl || '식단'} 기록이 없습니다`, 'err'); return; }
       S.meals.push(...prev.map((m) => ({ ...m, id: uid(), date: ui.date })));
       save();
-      return stayLog(`전날 식단 ${prev.length}건을 복사했습니다 (${kcalTxt(sum(prev, 'kcal'))})`);
+      return stayLog(`전날 ${sl || '식단'} ${prev.length}건을 복사했습니다 (${kcalTxt(sum(prev, 'kcal'))})`);
     }
     case 'del-w': {
       if (S.weights.some((w) => w.date === b.dataset.d && w.source === 'health')) S.healthIgnored = [...(S.healthIgnored || []), weightIgnoreKey(b.dataset.d)];
