@@ -477,7 +477,7 @@ function renderLog() {
     const by = new Map(list.map((f) => [f.id, f])), kept = ui.foodOrder.filter((i) => by.has(i));
     return [...kept.map((i) => by.get(i)), ...list.filter((f) => !ui.foodOrder.includes(f.id))];
   };
-  const slot = defaultSlot();
+  const slot = ui.slotPick || defaultSlot();
   const slotSel = (name) => `<select name="${name}">${SLOTS.map((s) => `<option ${s === slot ? 'selected' : ''}>${s}</option>`).join('')}</select>`;
   const del = (action, id) => `<button class="del" data-action="${action}" data-id="${id}" aria-label="삭제">×</button>`;
   return `
@@ -513,7 +513,7 @@ function renderLog() {
     <div class="card" id="food-add">
       <h2>음식 추가</h2>
       ${photoCard()}
-      ${S.sets?.length ? `<label>묶음 (누르면 아래 끼니에 한 번에 추가)</label><div class="favs sets">${S.sets.map((g) => `<button type="button" class="small" data-action="add-set" data-id="${g.id}">+ ${esc(g.name)} <span class="muted">${g.items.length}개 · ${r0(sum(g.items, 'kcal'))}</span></button>`).join('')}</div>` : ''}
+      ${S.sets?.length ? `<label>묶음 (누르면 저장한 끼니에 한 번에 추가)</label><div class="favs sets">${S.sets.map((g) => `<button type="button" class="small" data-action="add-set" data-id="${g.id}">+ ${esc(g.name)} <span class="muted">${setSlot(g) && !g.name.includes(setSlot(g)) ? `${setSlot(g)} · ` : ''}${g.items.length}개 · ${r0(sum(g.items, 'kcal'))}</span></button>`).join('')}</div>` : ''}
       ${favs.length ? `<label>자주 먹는 음식 (누르면 바로 추가)</label><div class="favs">${favs.map((f) => `<button type="button" class="small" data-action="add-fav" data-id="${f.id}">+ ${esc(f.name)}</button>`).join('')}</div>` : ''}
       <form data-form="add-meal" autocomplete="off">
         <label for="food-name">음식 이름</label>
@@ -1183,6 +1183,7 @@ async function healthRun(job) {
 
 // ---------- 렌더 ----------
 function render() {
+  if (ui.tab !== 'log' || ui.slotDate !== ui.date) { ui.slotPick = null; ui.slotDate = ui.date; } // 직접 고른 끼니는 기록 탭·그 날짜에 있는 동안만
   if (!S.profile || !S.course) { if (!ui.onboard) startOnboarding(); }
   if (ui.onboard) {
     wasOnboarding = true;
@@ -1233,7 +1234,10 @@ function copyFoot() {
   const slots = SLOTS.filter((s) => prev.some((m) => m.slot === s));
   return `<div class="card-foot copy-foot"><span class="muted">전날 식단 복사</span><button class="small" data-action="copy-yesterday">전체</button>${slots.length > 1 ? slots.map((s) => `<button class="small" data-action="copy-yesterday" data-slot="${s}">${s}</button>`).join('') : ''}</div>`;
 }
-const curSlot = () => $app.querySelector('[data-form=add-meal] [name=slot]')?.value || defaultSlot();
+// 끼니: 사용자가 끼니 칸을 직접 바꿨으면 그 끼니, 아니면 묶음은 저장한 끼니·자주 먹는 음식은 마지막으로 먹은 끼니, 그것도 없으면 시간대
+const lastSlot = (name) => S.meals.filter((m) => m.name === name && m.slot).sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.slot;
+const setSlot = (g) => g.slot || SLOTS.find((s) => g.name.includes(s)) || lastSlot(g.items[0]?.name); // 끼니를 안 적던 첫 판 묶음은 이름·첫 음식으로 짐작
+const pickSlot = (remembered) => ui.slotPick || remembered || defaultSlot();
 // 기록 탭에서 넣은 뒤엔 기록 탭에 머문다 (이어서 더 넣을 수 있게). 안내에 남은 칼로리를 붙인다
 function stayLog(msg) {
   ui.tab = 'log';
@@ -1329,6 +1333,7 @@ $app.addEventListener('input', (e) => {
 $app.addEventListener('change', (e) => {
   if (e.target.id === 'photo-input') { photoSubmit(e.target.files[0]); e.target.value = ''; return; }
   if (e.target.id === 'backup-input') { loadBackup(e.target.files[0]); e.target.value = ''; return; }
+  if (e.target.name === 'slot' && e.target.closest('[data-form=add-meal]')) { ui.slotPick = e.target.value; return; } // 직접 고른 끼니는 묶음·자주 먹는 음식에도 씀
   const ph = e.target.dataset?.photo;
   if ((ph === 'on' || ph === 'pick') && ui.photo?.items) {
     const row = ui.photo.items[Number(e.target.closest('.photo-row').dataset.k)];
@@ -1434,7 +1439,7 @@ $app.addEventListener('click', (e) => {
     }
     case 'add-fav': {
       const f = S.foods.find((x) => x.id === id);
-      if (f) return goHome(addMeal(f, 1, defaultSlot(), undefined, 'fav'));
+      if (f) return goHome(addMeal(f, 1, pickSlot(lastSlot(f.name)), undefined, 'fav'));
       return;
     }
     case 'add-suggest': {
@@ -1471,7 +1476,7 @@ $app.addEventListener('click', (e) => {
       if (!items.length) return;
       const name = (prompt(`${sl} ${items.length}개를 묶음으로 저장합니다. 이름을 정해 주세요.`, `${sl} 묶음`) || '').trim().slice(0, 20);
       if (!name) return;
-      const set = { id: uid(), name, items: items.map(({ name: n, qty, amount, kcal, carb, protein, fat }) => ({ name: n, qty, amount, kcal, carb, protein, fat })) };
+      const set = { id: uid(), name, slot: sl, items: items.map(({ name: n, qty, amount, kcal, carb, protein, fat }) => ({ name: n, qty, amount, kcal, carb, protein, fat })) };
       const had = (S.sets || []).some((g) => g.name === name);
       S.sets = (S.sets || []).filter((g) => g.name !== name).concat(set); save();
       const y = window.scrollY; render(); window.scrollTo(0, y);
@@ -1479,7 +1484,7 @@ $app.addEventListener('click', (e) => {
     }
     case 'add-set': {
       const g = (S.sets || []).find((x) => x.id === id); if (!g) return;
-      const sl = curSlot();
+      const sl = pickSlot(setSlot(g));
       g.items.forEach((m) => foodStat(m.name, 'set', sl));
       S.meals.push(...g.items.map((m) => ({ ...m, id: uid(), date: ui.date, slot: sl })));
       save();
