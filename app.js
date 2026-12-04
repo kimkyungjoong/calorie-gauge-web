@@ -3,7 +3,7 @@ import {
   dayStatus, estimateAdjust, KCAL_PER_KG, bmr, activityFactor, dateCourse, walkMinutes, delayDays, suggestFoods, weekStart, tdee, dayNum, validBodyFat, navyBodyFat, BODY_TYPES,
 } from './calc.js';
 import { EXERCISES } from './exercises.js';
-import { loadFoodDb, search as searchDb, nutrition as dbNutrition, isRaw } from './fooddb.js';
+import { loadFoodDb, search as searchDb, searchGrouped, nutrition as dbNutrition, isRaw, isTypical } from './fooddb.js';
 import * as healthLink from './health.js';
 import { planImport, planDaily, dailyIgnoreKey, dailyKcal, WORKOUT_KO, weightIgnoreKey } from './healthImport.js';
 
@@ -207,7 +207,11 @@ function renderOnboarding() {
           <button type="button" data-action="onboard-cancel">취소</button>
           <button class="primary" type="submit" value="save">수정하기</button>
         </div>
-        <button class="full" type="submit" value="course" style="margin-top:8px">코스 다시 고르기</button>` : '<button class="primary full" type="submit">코스 보기</button>'}
+        <button class="full" type="submit" value="course" style="margin-top:8px">코스 다시 고르기</button>` : `
+        <label class="consent"><input type="checkbox" data-action="stats-first" ${o.stats ? 'checked' : ''}> 앱을 좋게 만들도록 익명 사용 통계 보내기 <span>나이대·성별·앱을 연 횟수·사용 시간만. 몸무게·식단·운동 기록과 이름·연락처는 보내지 않습니다. 내 정보에서 언제든 끌 수 있습니다.</span></label>
+        ${o.stats ? `<label class="consent sub-consent"><input type="checkbox" data-action="food-stats-first" ${o.foodStats ? 'checked' : ''}> 먹은 음식 이름도 익명으로 보내기 <span>음식 이름·고른 곳·끼니만. 먹은 양·칼로리·몸무게는 보내지 않습니다.</span></label>` : ''}
+        <button class="primary full" type="submit">코스 보기</button>
+        <label class="small-btn restore-first">예전에 저장한 백업 파일 불러오기<input type="file" id="backup-input" accept=".json,application/json" hidden></label>`}
       </form>`;
   }
   const { goal, options, error } = o.options;
@@ -282,6 +286,7 @@ function startCourse() {
   S.profile = o.p;
   S.course = { goal: o.options.goal, rate: c.rate, label: c.label, startDate: d, startWeight: o.p.weight, targetWeight: o.target, ...(c.endDate ? { endDate: c.endDate } : {}) };
   S.weights = S.weights.filter((w) => w.date !== d).concat({ date: d, kg: o.p.weight });
+  if (S.settings?.statsConsent === undefined) { S.settings = { ...(S.settings || {}), statsConsent: !!o.stats, foodStatsConsent: !!(o.stats && o.foodStats) }; if (o.stats) statsStart(); } // 처음 시작할 때만 묻는다
   save();
   ui.onboard = null; ui.tab = 'home'; ui.date = d;
   render();
@@ -438,7 +443,7 @@ function basisBox(i) {
         <li><strong>코스</strong>: 몸무게 1kg ≈ 7,700 kcal로 보고 ${goalTxt}. ${c.goal === 'loss' ? '섭취는 기초대사량 아래로 내리지 않고, 모자라는 만큼은 운동으로 안내합니다. 감량 속도는 주에 몸무게의 1% 이하, 목표는 BMI 18.5 이상일 때만 코스를 만듭니다.' : ''}</li>
         ${adjustAt(i.d) ? `<li><strong>체중 추이 보정 ${adjustAt(i.d) > 0 ? '+' : ''}${r0(adjustAt(i.d))} kcal</strong>: 10일 넘게 기록한 실제 몸무게 변화가 계산과 다르면 ±500 kcal 안에서 맞춥니다.</li>` : ''}
         <li><strong>운동</strong>: 2024 Adult Compendium of Physical Activities 의 MET × 몸무게 × 시간에서 가만히 있어도 쓰는 몫을 뺀 값입니다. 속도·거리를 넣으면 ACSM 대사 식, 심박을 넣으면 Keytel(2005) 식을 씁니다. 운동한 만큼 그날 목표가 늘어납니다.</li>
-        <li><strong>생활 움직임</strong>: 워치 활동 칼로리에서 운동 시간 몫과 유지 칼로리에 이미 들어 있는 평소 움직임(기초대사량 × (활동 계수 − 1.1))을 빼고, 워치 값이 높게 나오는 편이라 설정한 비율(기본 70%)만 넣습니다.</li>
+        <li><strong>생활 움직임</strong>: 워치·건강 앱(Apple 건강·Health Connect)의 활동 칼로리에서 운동 시간 몫과 유지 칼로리에 이미 들어 있는 평소 움직임(기초대사량 × (활동 계수 − 1.1))을 빼고, 이 값이 높게 나오는 편이라 설정한 비율(기본 70%)만 넣습니다.</li>
         <li><strong>단백질 ${r0(i.t.protein)}g (${share(i.t.protein, 4)}%)</strong>: 몸무게 × ${pPerKg}g. 국제스포츠영양학회(ISSN, 2017)는 운동하는 사람에게 하루 1.4~2.0g/kg을 권하고, 감량 중에는 근육을 지키려고 높게 잡습니다(감량 2.0 · 증량 1.8 · 유지 1.6g/kg).</li>
         <li><strong>지방 ${r0(i.t.fat)}g (25%)</strong>: 하루 칼로리의 25%. 한국인 영양소 섭취기준(2020)의 지방 적정 비율 15~30% 안입니다.</li>
         <li><strong>탄수화물 ${r0(i.t.carb)}g (${share(i.t.carb, 4)}%)</strong>: 단백질·지방을 빼고 남은 칼로리. 한국인 기준(55~65%)보다 낮을 수 있지만 하루 최소 권장량 130g 이상이면 괜찮습니다.</li>
@@ -450,7 +455,7 @@ function basisBox(i) {
 
 // ---------- 기록 ----------
 // 운동 계산 방식 이름을 쉬운 말로 (예전 기록의 'met' 도)
-const METHOD_LABEL = { met: '시간으로 계산', MET: '시간으로 계산', '속도별 MET': '속도로 계산', 심박수: '심박수로 계산', '거리·속도': '거리·속도로 계산', '워치 활동 칼로리': '워치 값', '직접 입력': '직접 입력', '내 운동 비율': '내 운동 비율로 계산' };
+const METHOD_LABEL = { met: '시간으로 계산', MET: '시간으로 계산', '속도별 MET': '속도로 계산', 심박수: '심박수로 계산', '거리·속도': '거리·속도로 계산', '워치 활동 칼로리': '건강 앱 값', '직접 입력': '직접 입력', '내 운동 비율': '내 운동 비율로 계산' };
 const methodLabel = (m) => METHOD_LABEL[m || 'MET'] || m;
 // 생활 움직임 한 줄 설명: 무엇을 뺐는지 보이게
 const dailyMeta = (e) => [e.stepsWorkout ? `운동 중 ${e.stepsWorkout.toLocaleString()}보 뺌` : '', `(활동 ${r0(e.active)} − 기본 몫 ${r0(e.baseline)})${(e.ratio ?? 1) < 1 ? ` × ${Math.round(e.ratio * 100)}%` : ''}`].filter(Boolean).join(' · ');
@@ -497,10 +502,10 @@ function renderLog() {
       ${!es.length ? '<p class="muted empty">아직 운동 기록이 없습니다.</p>'
         : !ui.rec.exercise ? `<p class="rec-sum">${es.map((e) => e.source === 'health-daily' ? `${esc(e.name)} ${r0(e.kcal)} kcal` : `${esc(e.name)} ${e.minutes}분`).join(' · ')}</p>`
         : `<ul class="list rec">${es.map((e) => e.source === 'health-daily' ? `
-        <li><span class="rec-main"><span class="rec-name">${esc(e.name)}${e.steps != null ? ` <span class="rec-amt">${e.steps.toLocaleString()}보</span>` : ''} <span class="tag">워치에서 가져옴</span></span>
+        <li><span class="rec-main"><span class="rec-name">${esc(e.name)}${e.steps != null ? ` <span class="rec-amt">${e.steps.toLocaleString()}보</span>` : ''} <span class="tag">건강 앱에서 가져옴</span></span>
         <span class="rec-meta"><b>${r0(e.kcal)} kcal</b> · ${dailyMeta(e)}</span></span>
         ${del('del-ex', e.id)}</li>` : `
-        <li><span class="rec-main"><span class="rec-name">${esc(e.name)} <span class="rec-amt">${e.minutes}분${e.distanceKm ? ` · ${r1(e.distanceKm)}km` : ''}${e.hr ? ` · 심박 ${e.hr}` : ''}</span>${e.source === 'health' ? ' <span class="tag">워치에서 가져옴</span>' : ''}</span>
+        <li><span class="rec-main"><span class="rec-name">${esc(e.name)} <span class="rec-amt">${e.minutes}분${e.distanceKm ? ` · ${r1(e.distanceKm)}km` : ''}${e.hr ? ` · 심박 ${e.hr}` : ''}</span>${e.source === 'health' ? ' <span class="tag">건강 앱에서 가져옴</span>' : ''}</span>
         <span class="rec-meta"><b>${r0(e.kcal)} kcal</b> · ${esc(methodLabel(e.method))}</span></span>
         ${del('del-ex', e.id)}</li>`).join('')}</ul>`}
     </div>
@@ -546,7 +551,7 @@ function renderLog() {
         <button class="link" data-action="del-food" data-id="${f.id}">삭제</button></span></li>`).join('')}</ul></details>` : ''}
       <details class="sub info">
         <summary>음식 정보 출처</summary>
-        <p class="muted">음식 검색 출처: 식품의약품안전처 식품영양성분 데이터베이스 (음식 DB 2026-08-28판, 일반 음식 2,073개 · 프랜차이즈 메뉴 15,225개), 농촌진흥청 국립식량과학원 국가표준식품성분 DB 10.4 (원재료 3,366개), 식품의약품안전처 가공식품 중 프로틴·단백질 음료와 파우더 1,430개 (2026-12-03 수집, 포장 표기 기준)</p>
+        <p class="muted">음식 검색 출처: 식품의약품안전처 식품영양성분 데이터베이스 (음식 DB 2026-08-28판, 일반 음식 2,073개 · 프랜차이즈 메뉴 15,225개), 농촌진흥청 국립식량과학원 국가표준식품성분 DB 10.4 (원재료 3,366개), 식품의약품안전처 가공식품 중 프로틴·단백질 음료와 파우더 1,430개 (2026-12-03 수집, 포장 표기 기준), 같은 가공식품 중 빵·디저트·음료 2,256개 (2026-12-04 수집). '대표값'은 같은 음식의 여러 매장 메뉴·포장 제품 영양값의 가운데값(중앙값)입니다(입력이 빠진 제품은 뺌).</p>
       </details>
     </div>
 
@@ -720,7 +725,7 @@ function photoAdd() {
       food = { id: uid(), name: e.label, unit: `${isRaw(it) ? '' : '1회 '}${r0(it[3])}${it[2]}`, kcal: v.kcal, carb: v.carb, protein: v.protein, fat: v.fat, fav: false, src: isRaw(it) ? 'rda' : 'mfds' };
       S.foods.push(food);
     }
-    addMeal(food, r.grams / it[3], slot, `${r0(r.grams)}${it[2]}`);
+    addMeal(food, r.grams / it[3], slot, `${r0(r.grams)}${it[2]}`, 'photo');
     total += dbNutrition(it, r.grams).kcal;
   }
   ui.photo = null;
@@ -737,19 +742,23 @@ function foodSync() {
   // 검색 결과: 내 음식 먼저, 그다음 식약처 DB
   const $res = $app.querySelector('#food-results');
   // 검색어·선택 상태가 그대로면 목록을 다시 그리지 않는다 (누르려던 항목이 사라지지 않게)
-  const resKey = `${name}|${!!mine}|${!!db}|${!!foodDb}|${S.foods.length}`;
+  const resKey = `${name}|${!!mine}|${!!db}|${!!foodDb}|${S.foods.length}|${ui.foodMore === name}`;
   const redraw = $res.dataset.key !== resKey;
   $res.dataset.key = resKey;
   let html = '';
   if (redraw && name && !mine && !db) {
     const n = name.replace(/[\s,]+/g, '');
-    const hits = foodDb ? searchDb(foodDb.index, name, 8) : [];
+    const g = foodDb ? searchGrouped(foodDb.index, name, 8) : { main: [], stores: [], storeCount: 0 };
+    const more = ui.foodMore === name;
+    const hits = more ? [...g.main, ...g.stores] : g.main;
     // 내 음식: 이름에 검색어가 들어 있거나, DB 검색(별칭 포함)에 걸린 음식
     const hitLabels = new Set(hits.map((e) => e.label));
     const my = S.foods.filter((f) => f.name.replace(/[\s,]+/g, '').includes(n) || hitLabels.has(f.name)).slice(0, 3);
     html += my.map((f) => `<li><button type="button" class="pick" data-action="pick-my" data-id="${f.id}"><span>${esc(f.name)} <span class="tag">내 음식</span></span><span class="muted">${esc(f.unit)} · ${r0(f.kcal)} kcal</span></button></li>`).join('');
     if (foodDb) {
-      html += hits.map((e) => `<li><button type="button" class="pick" data-action="pick-db" data-i="${e.i}"><span>${esc(e.label)}${isRaw(e.it) ? ' <span class="tag">원재료</span>' : ''}</span><span class="muted">${isRaw(e.it) ? '' : '1회 '}${r0(e.it[3])}${e.it[2]} · ${r0(dbNutrition(e.it, e.it[3]).kcal)} kcal</span></button></li>`).join('');
+      html += hits.map((e) => `<li><button type="button" class="pick" data-action="pick-db" data-i="${e.i}"><span>${esc(e.label)}${isRaw(e.it) ? ' <span class="tag">원재료</span>' : ''}${isTypical(e.it) ? ' <span class="tag">대표값</span>' : ''}</span><span class="muted">${isRaw(e.it) ? '' : isTypical(e.it) ? '1개 약 ' : '1회 '}${r0(e.it[3])}${e.it[2]} · ${r0(dbNutrition(e.it, e.it[3]).kcal)} kcal${isTypical(e.it) ? ` · ${e.it[10]}개 가운데값` : ''}</span></button></li>`).join('');
+      const rest = more ? 0 : g.storeCount;
+      if (rest) html += `<li><button type="button" class="pick more" data-action="food-more">매장·제품별 메뉴 ${rest.toLocaleString()}개 더 보기</button></li>`;
     }
     $res.dataset.has = html ? '1' : '';
     if (html) html += `<li><button type="button" class="pick manual" data-action="manual-food">목록에 없어요 · 영양 정보 직접 입력</button></li>`;
@@ -770,7 +779,7 @@ function foodSync() {
     const amt = num(form.amount.value);
     const v = dbNutrition(it, amt > 0 ? amt : 0);
     $app.querySelector('#food-db-calc').textContent = amt > 0
-      ? `${r0(v.kcal)} kcal · 탄 ${r0(v.carb)} 단 ${r0(v.protein)} 지 ${r0(v.fat)}g (${isRaw(it) ? '원재료 100g당 값으로 계산' : `1회 제공량 ${r0(it[3])}${it[2]}, ${it[8]} 기준`})`
+      ? `${r0(v.kcal)} kcal · 탄 ${r0(v.carb)} 단 ${r0(v.protein)} 지 ${r0(v.fat)}g (${isRaw(it) ? '원재료 100g당 값으로 계산' : isTypical(it) ? `여러 매장·제품 ${it[10]}개의 가운데값, 1개 약 ${r0(it[3])}${it[2]}` : `1회 제공량 ${r0(it[3])}${it[2]}, ${it[8]} 기준`})`
       : '먹은 양을 넣어 주세요';
   }
 }
@@ -954,7 +963,7 @@ function renderMe() {
       <details class="sub info"><summary>다른 날짜로 기록</summary>
         <input type="date" name="date" value="${today()}" max="${today()}" aria-label="날짜" style="margin-top:6px">
       </details>
-      ${all.length ? `<ul class="list rec">${ws.map((w) => `<li><span class="rec-main"><span class="rec-name">${r1(w.kg)} kg${w.source === 'health' ? ' <span class="tag">워치</span>' : ''}</span><span class="rec-meta">${fmtDay(w.date)}</span></span>
+      ${all.length ? `<ul class="list rec">${ws.map((w) => `<li><span class="rec-main"><span class="rec-name">${r1(w.kg)} kg${w.source === 'health' ? ' <span class="tag">건강 앱</span>' : ''}</span><span class="rec-meta">${fmtDay(w.date)}</span></span>
         <button class="del" type="button" data-action="del-w" data-d="${w.date}" aria-label="삭제">×</button></li>`).join('')}</ul>
       ${all.length > 3 ? `<button type="button" class="more-btn" data-action="toggle-rec" data-k="weights" aria-expanded="${!!ui.rec.weights}">${ui.rec.weights ? '접기' : `전체 보기 (${all.length})`}<span class="chev" aria-hidden="true"></span></button>` : ''}` : ''}
       <p class="muted">가장 최근 몸무게로 하루 목표를 다시 계산합니다.</p>
@@ -962,11 +971,105 @@ function renderMe() {
 
     ${healthCard()}
 
-    <details class="sub info data-box">
+    <details class="sub info data-box" data-k="data-box" ${ui.dataOpen ? 'open' : ''}>
       <summary>데이터 관리</summary>
-      <p class="muted">기록은 이 폰에만 저장됩니다. 앱을 지우면 기록도 사라집니다.</p>
-      <button class="small danger-btn" data-action="reset">모든 기록 지우기</button>
+      <p class="muted">기록은 이 ${healthLink.isNative() ? '폰' : '브라우저'}에만 저장됩니다. ${healthLink.isNative() ? '앱을 지우거나 다시 설치하기 전에' : '브라우저 기록을 지우기 전에'} 백업 파일을 저장해 두세요.</p>
+      <p class="muted">${S.settings?.lastBackup ? `마지막 백업: ${fmtDay(S.settings.lastBackup)}` : '아직 백업한 적이 없습니다'} · ${backupCounts(S)}</p>
+      <div class="chips">
+        <button class="small" data-action="backup-save">백업 파일 저장</button>
+        <label class="small-btn">백업 불러오기<input type="file" id="backup-input" accept=".json,application/json" hidden></label>
+      </div>
+      <label class="consent"><input type="checkbox" data-action="stats-consent" ${statsOn() ? 'checked' : ''}> 익명 사용 통계 보내기 <span>${statsSummary()}</span></label>
+      ${statsOn() ? `<label class="consent sub-consent"><input type="checkbox" data-action="food-stats-consent" ${foodStatsOn() ? 'checked' : ''}> 먹은 음식 이름도 익명으로 보내기 <span>음식 이름·고른 곳(검색·대표값·직접 입력 등)·끼니만. 먹은 양·칼로리·몸무게는 보내지 않습니다. 많이 먹는 음식과 검색에 없는 음식을 찾아 음식 목록을 늘리는 데 씁니다.</span></label>` : ''}
+      <button class="small danger-btn" data-action="reset" style="margin-top:12px">모든 기록 지우기</button>
     </details>`;
+}
+
+// ---------- 익명 사용 통계 ----------
+// 동의한 경우에만 이 기기에 '앱 열림'·'사용 시간' 기록을 쌓는다. 보낼 곳(TelemetryDeck App ID)을 정하면 그때 보내기를 붙인다.
+// 보내는 항목: 무작위 기기 ID, 나이대, 성별, 플랫폼, 연 시각, 사용 초. 몸무게·식단·운동·건강 기록과 이름·연락처는 넣지 않는다.
+const STATS_KEY = 'calorie-gauge.stats';
+const STATS_MAX = 500; // 못 보낸 기록이 너무 쌓이지 않게
+const statsOn = () => S.settings?.statsConsent === true;
+const ageBand = (a) => (a > 0 ? `${Math.min(60, Math.floor(a / 10) * 10)}대${a >= 60 ? ' 이상' : ''}` : '모름');
+function statsQueue() { try { return JSON.parse(localStorage.getItem(STATS_KEY)) || []; } catch { return []; } }
+function statsWrite(q) { try { localStorage.setItem(STATS_KEY, JSON.stringify(q.slice(-STATS_MAX))); } catch { /* 저장 불가면 버림 */ } }
+function statsDevice() {
+  if (!S.settings?.anonId) { S.settings = { ...(S.settings || {}), anonId: `${uid()}${uid()}` }; save(); }
+  return S.settings.anonId;
+}
+function statsTrack(type, extra = {}) {
+  if (!statsOn()) return;
+  const p = S.profile || {};
+  statsWrite([...statsQueue(), { type, at: new Date().toISOString(), device: statsDevice(), age: ageBand(Number(p.age)), sex: p.sex || '모름', platform: healthLink.platform(), ...extra }]);
+}
+// 먹은 음식 이름(따로 동의): 이름·고른 곳·끼니만. 먹은 양·칼로리·몸무게는 넣지 않는다
+const foodStatsOn = () => statsOn() && S.settings?.foodStatsConsent === true;
+function foodStat(name, from, slot) {
+  if (foodStatsOn() && name) statsTrack('food.add', { food: String(name).slice(0, 60), from, slot: slot || '' });
+}
+// 사용 시간: 화면에 보이기 시작한 때부터 가려질 때까지. 2초 미만은 잘못 연 것으로 보고 빼고, 3시간 넘으면 3시간으로 자른다
+let sessionAt = null;
+function statsStart() { if (!statsOn() || document.hidden || sessionAt) return; sessionAt = Date.now(); statsTrack('app.open'); }
+function statsEnd() {
+  if (!sessionAt) return;
+  const sec = Math.round((Date.now() - sessionAt) / 1000); sessionAt = null;
+  if (sec >= 2) statsTrack('app.session', { seconds: Math.min(sec, 3 * 3600) });
+}
+function statsSummary() {
+  if (!statsOn()) return '꺼져 있습니다. 켜면 나이대·성별·앱을 연 횟수·사용 시간만 익명으로 모읍니다.';
+  const q = statsQueue(), opens = q.filter((e) => e.type === 'app.open').length;
+  const sec = q.filter((e) => e.type === 'app.session').reduce((a, e) => a + e.seconds, 0);
+  const foods = q.filter((e) => e.type === 'food.add').length;
+  return `켜져 있습니다. 이 기기에 모인 것: 앱 열기 ${opens}번 · 사용 ${sec < 60 ? `${sec}초` : `${Math.round(sec / 60)}분`}${foodStatsOn() ? ` · 음식 이름 ${foods}건` : ''} (아직 아무 데도 보내지 않음)`;
+}
+document.addEventListener('visibilitychange', () => (document.hidden ? statsEnd() : statsStart()));
+window.addEventListener('pagehide', statsEnd);
+
+// ---------- 백업 ----------
+// 기록 전체(S)를 JSON 파일 하나로. 폰 앱은 공유 창(파일에 저장·에어드롭 등), 브라우저는 내려받기.
+const BACKUP_APP = 'calorie-gauge';
+const LIST_KEYS = ['weights', 'foods', 'meals', 'exercises', 'customEx', 'adjusts', 'healthIgnored'];
+function backupCounts(d) {
+  return `식단 ${d.meals?.length || 0} · 운동 ${d.exercises?.length || 0} · 몸무게 ${d.weights?.length || 0} · 내 음식 ${d.foods?.length || 0}`;
+}
+async function saveBackup() {
+  const name = `calorie-gauge-backup-${today()}.json`;
+  const text = JSON.stringify({ app: BACKUP_APP, key: KEY, savedAt: new Date().toISOString(), data: S });
+  const P = globalThis.Capacitor?.Plugins;
+  try {
+    if (healthLink.isNative()) {
+      if (!P?.Filesystem || !P?.Share) throw new Error('이 버전의 앱에는 파일 저장 기능이 없습니다. 앱을 다시 설치해 주세요');
+      const r = await P.Filesystem.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
+      await P.Share.share({ title: '칼로리 게이지 백업', files: [r.uri] });
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }
+  } catch (e) {
+    if (/cancel/i.test(String(e?.message || e))) return toast('백업 저장을 취소했습니다', 'err'); // 공유 창을 그냥 닫음
+    return toast(`백업 저장 실패: ${e?.message || e}`, 'err');
+  }
+  S.settings = { ...(S.settings || {}), lastBackup: today() }; save();
+  const y = window.scrollY; render(); window.scrollTo(0, y);
+  toast(healthLink.isNative() ? '백업 파일을 만들었습니다. 저장한 곳을 기억해 두세요' : `백업 파일(${name})을 내려받았습니다`);
+}
+async function loadBackup(file) {
+  if (!file) return;
+  let d;
+  try { d = JSON.parse(await file.text()); } catch { return toast('백업 파일을 읽을 수 없습니다', 'err'); }
+  const data = d?.data;
+  if (d?.app !== BACKUP_APP || !data || typeof data !== 'object' || LIST_KEYS.some((k) => data[k] != null && !Array.isArray(data[k])))
+    return toast('칼로리 게이지 백업 파일이 아닙니다', 'err');
+  const when = String(d.savedAt || '').slice(0, 10);
+  if (!confirm(`${when ? `${when} ` : ''}백업(${backupCounts(data)})으로 지금 기록(${backupCounts(S)})을 바꿉니다. 지금 기록은 사라집니다.`)) return;
+  S = { ...empty(), ...data };
+  save();
+  ui.onboard = null; ui.tab = S.profile && S.course ? 'me' : 'home'; ui.date = today();
+  render(); window.scrollTo(0, 0);
+  toast(`백업을 불러왔습니다 (${backupCounts(S)})`);
 }
 
 // ---------- 워치·건강 앱 연동 (4단계, 폰 앱에서만 보임) ----------
@@ -991,7 +1094,7 @@ function applyHealthPlan(plan) {
   if (plan.weights.length) syncWeight();
   save();
   const parts = [plan.exercises.length && `운동 ${plan.exercises.length}건`, plan.weights.length && `몸무게 ${plan.weights.length}건`, plan.daily.put.length && `생활 움직임 ${plan.daily.put.length}일`].filter(Boolean);
-  return parts.length ? `워치에서 ${parts.join('·')}을 기록에 넣었습니다` : '워치 기록을 맞췄습니다';
+  return parts.length ? `건강 앱에서 ${parts.join('·')}을 기록에 넣었습니다` : '건강 앱 기록을 맞췄습니다';
 }
 let healthAutoAt = 0;
 async function healthAutoImport() {
@@ -1036,10 +1139,11 @@ function healthCard() {
   return `
     <div class="card" id="health-link">
       <h2>${healthLink.platform() === 'ios' ? 'Apple 건강' : 'Health Connect'} 연결</h2>
-      <p class="muted">워치의 최근 7일 운동·몸무게를 가져옵니다. 손으로 넣은 같은 운동은 겹치지 않게 뺍니다.</p>
+      <p class="muted">워치·폰이 ${healthLink.platform() === 'ios' ? 'Apple 건강' : 'Health Connect'}에 쌓은 최근 7일 운동·몸무게를 가져옵니다. 손으로 넣은 같은 운동은 겹치지 않게 뺍니다.</p>
+      ${healthLink.platform() === 'android' ? '<p class="muted">삼성 헬스·갤럭시 워치를 쓰면 삼성 헬스 설정에서 Health Connect 연동을 켜야 기록이 넘어옵니다.</p>' : ''}
       <label class="switch-row"><span>앱을 열거나 돌아올 때 자동으로 가져오기</span><input type="checkbox" class="switch" data-action="health-auto" ${S.settings?.healthAuto ? 'checked' : ''}></label>
       <label class="switch-row"><span>생활 움직임 더하기<br><span class="muted">운동 밖에서 걷고 움직인 활동 칼로리</span></span><input type="checkbox" class="switch" data-action="health-daily" ${dailyOn() ? 'checked' : ''}></label>
-      ${dailyOn() ? `<label class="switch-row"><span>생활 움직임 반영<br><span class="muted">워치 칼로리는 추정값이라 일부만 더할 수 있습니다</span></span>
+      ${dailyOn() ? `<label class="switch-row"><span>생활 움직임 반영<br><span class="muted">워치·건강 앱 칼로리는 추정값이라 일부만 더할 수 있습니다</span></span>
         <select data-action="daily-ratio" style="width:auto">${[1, 0.7, 0.5].map((r) => `<option value="${r}" ${r === dailyRatio() ? 'selected' : ''}>${r * 100}%</option>`).join('')}</select></label>` : ''}
       ${h.msg ? `<p class="${h.err ? 'error' : 'muted'}">${esc(h.msg)}</p>` : ''}
       <button class="primary full" data-action="health-read" ${h.busy ? 'disabled' : ''}>지금 가져오기</button>
@@ -1126,7 +1230,10 @@ function stayLog(msg) {
 }
 const kcalTxt = (k) => `${r0(k)} kcal`;
 const rateTxt = (r) => Math.round(r * 100) / 100; // 주 kg: 날짜 맞춤은 0.4761… 처럼 길어져 소수점 둘째 자리까지
-function addMeal(food, qty, slot, amount) {
+// from: 어디서 골랐는지(음식 이름 통계용). 'typical'·'db'·'raw'·'franchise'·'product'·'photo'·'my'·'manual'·'quick'·'fav'·'suggest'
+const dbFrom = (it) => ({ 대표값: 'typical', 원재료: 'raw', 프랜차이즈: 'franchise', 가공식품: 'product' })[it[8]] || 'db';
+function addMeal(food, qty, slot, amount, from) {
+  if (from) foodStat(food.name, from, slot);
   S.meals.push({ id: uid(), date: ui.date, slot, name: food.name, qty, amount,
     kcal: food.kcal * qty, carb: food.carb * qty, protein: food.protein * qty, fat: food.fat * qty });
   save();
@@ -1185,6 +1292,7 @@ $tabs.addEventListener('click', (e) => {
 });
 
 $app.addEventListener('toggle', (e) => {
+  if (e.target.dataset?.k === 'data-box') { ui.dataOpen = e.target.open; return; } // 백업 저장 뒤 다시 그려도 펼친 채
   if (e.target.dataset?.k !== 'my-foods') return;
   ui.foodsOpen = e.target.open;
   if (!e.target.open) ui.foodOrder = null; // 접었다 다시 펴면 별표 먼저 순서로
@@ -1204,6 +1312,7 @@ $app.addEventListener('input', (e) => {
 });
 $app.addEventListener('change', (e) => {
   if (e.target.id === 'photo-input') { photoSubmit(e.target.files[0]); e.target.value = ''; return; }
+  if (e.target.id === 'backup-input') { loadBackup(e.target.files[0]); e.target.value = ''; return; }
   const ph = e.target.dataset?.photo;
   if ((ph === 'on' || ph === 'pick') && ui.photo?.items) {
     const row = ui.photo.items[Number(e.target.closest('.photo-row').dataset.k)];
@@ -1286,6 +1395,10 @@ $app.addEventListener('click', (e) => {
       form.amount.focus();
       return;
     }
+    case 'food-more': { // 매장·제품별 메뉴 펼치기 (이 검색어에서만)
+      ui.foodMore = $app.querySelector('[data-form="add-meal"]').name.value.trim();
+      foodSync(); return;
+    }
     case 'manual-food': {
       ui.manual = true;
       const $res = $app.querySelector('#food-results');
@@ -1305,13 +1418,13 @@ $app.addEventListener('click', (e) => {
     }
     case 'add-fav': {
       const f = S.foods.find((x) => x.id === id);
-      if (f) return goHome(addMeal(f, 1, defaultSlot()));
+      if (f) return goHome(addMeal(f, 1, defaultSlot(), undefined, 'fav'));
       return;
     }
     case 'add-suggest': {
       const f = S.foods.find((x) => x.id === id);
       if (!f) return;
-      const msg = addMeal(f, 1, defaultSlot());
+      const msg = addMeal(f, 1, defaultSlot(), undefined, 'suggest');
       render(); toast(msg);
       return;
     }
@@ -1383,15 +1496,36 @@ $app.addEventListener('click', (e) => {
       S.settings = { ...(S.settings || {}), healthDaily: b.checked };
       if (!b.checked) S.exercises = S.exercises.filter((e) => e.source !== 'health-daily');
       save(); render();
-      toast(b.checked ? '다음에 워치 기록을 가져올 때 생활 움직임도 더합니다' : '생활 움직임을 빼고 목표를 다시 계산했습니다');
+      toast(b.checked ? '다음에 건강 앱 기록을 가져올 때 생활 움직임도 더합니다' : '생활 움직임을 빼고 목표를 다시 계산했습니다');
       if (b.checked && S.settings?.healthAuto) { healthAutoAt = 0; healthAutoImport(); }
       return;
     }
-    case 'health-auto': S.settings = { ...(S.settings || {}), healthAuto: b.checked }; save(); toast(b.checked ? '앱을 열 때 워치 기록을 자동으로 가져옵니다' : '자동 가져오기를 껐습니다'); return;
+    case 'stats-first': { // 음식 이름 체크를 보이거나 숨기려고 다시 그림 (입력한 값은 ui.onboard.p 에 담아 둠)
+      const form = $app.querySelector('[data-form="profile"]'), f = new FormData(form);
+      Object.assign(ui.onboard.p, { age: f.get('age'), height: f.get('height'), weight: f.get('weight'), activity: f.get('activity'), bodyFat: f.get('bodyFat') ?? '' });
+      ui.onboard.target = f.get('target');
+      ui.onboard.stats = b.checked; if (!b.checked) ui.onboard.foodStats = false;
+      const y = window.scrollY; render(); window.scrollTo(0, y); return;
+    }
+    case 'food-stats-first': ui.onboard.foodStats = b.checked; return;
+    case 'food-stats-consent': {
+      S.settings = { ...(S.settings || {}), foodStatsConsent: b.checked }; save();
+      if (!b.checked) statsWrite(statsQueue().filter((e) => e.type !== 'food.add')); // 끄면 모은 음식 이름만 지움
+      const y = window.scrollY; render(); window.scrollTo(0, y);
+      toast(b.checked ? '먹은 음식 이름도 익명으로 모읍니다' : '음식 이름 모으기를 끄고 모아 둔 음식 이름을 지웠습니다'); return;
+    }
+    case 'stats-consent': {
+      S.settings = { ...(S.settings || {}), statsConsent: b.checked, ...(b.checked ? {} : { foodStatsConsent: false }) }; save();
+      if (b.checked) statsStart(); else { sessionAt = null; statsWrite([]); } // 끄면 모아 둔 것도 지움
+      const y = window.scrollY; render(); window.scrollTo(0, y);
+      toast(b.checked ? '익명 사용 통계를 켰습니다' : '익명 사용 통계를 끄고 모아 둔 기록을 지웠습니다'); return;
+    }
+    case 'health-auto': S.settings = { ...(S.settings || {}), healthAuto: b.checked }; save(); toast(b.checked ? '앱을 열 때 건강 앱 기록을 자동으로 가져옵니다' : '자동 가져오기를 껐습니다'); return;
     case 'health-test-weight': healthRun(() => healthLink.writeTestWeight(weightAt(today()))); return;
+    case 'backup-save': saveBackup(); return;
     case 'reset':
       if (!confirm('식단·운동·몸무게 기록과 코스를 모두 지웁니다. 되돌릴 수 없습니다.')) return;
-      S = empty(); save(); ui.tab = 'home'; ui.onboard = null;
+      S = empty(); save(); ui.tab = 'home'; ui.onboard = null; sessionAt = null; statsWrite([]);
       break;
     default: return;
   }
@@ -1422,7 +1556,7 @@ $app.addEventListener('submit', (e) => {
       S.foods.push(food);
     }
     const slot = f.get('slot');
-    addMeal(food, amount / it[3], slot, `${r0(amount)}${it[2]}`);
+    addMeal(food, amount / it[3], slot, `${r0(amount)}${it[2]}`, dbFrom(it));
     ui.pick = null;
     return stayLog(`${slot}에 ${label} ${r0(amount)}${it[2]} 추가 (${kcalTxt(dbNutrition(it, amount).kcal)})`);
   }
@@ -1432,6 +1566,7 @@ $app.addEventListener('submit', (e) => {
     if (!name) return err('음식 이름을 넣어 주세요');
     if (go === 'add' && !(qty > 0 && qty <= 20)) return err('먹은 양은 0보다 크고 20 이하로 넣어 주세요');
     let food = S.foods.find((x) => x.name === name);
+    const from = food ? 'my' : 'manual'; // manual = 검색에 없어서 직접 넣은 음식
     if (!food) {
       const kcal = num(f.get('kcal'));
       if (!(kcal >= 0 && kcal <= 5000)) return err('처음 쓰는 음식은 kcal를 넣어 주세요 (0~5,000)');
@@ -1440,13 +1575,13 @@ $app.addEventListener('submit', (e) => {
       S.foods.push(food); save();
       if (go === 'save') { render(); return toast(`'${name}' 등록했습니다. 다음부터 이름만 쓰면 됩니다`); }
     }
-    return stayLog(addMeal(food, qty, f.get('slot')));
+    return stayLog(addMeal(food, qty, f.get('slot'), undefined, from));
   }
   if (kind === 'quick') {
     const kcal = num(f.get('kcal'));
     if (!(kcal > 0 && kcal <= 5000)) return err('kcal은 0보다 크고 5,000 이하로 넣어 주세요');
     const name = (f.get('name') || '').trim() || '빠른 입력';
-    return stayLog(addMeal({ name, kcal, carb: 0, protein: 0, fat: 0 }, 1, f.get('slot')));
+    return stayLog(addMeal({ name, kcal, carb: 0, protein: 0, fat: 0 }, 1, f.get('slot'), undefined, 'quick'));
   }
   if (kind === 'add-ex') {
     const v = exInput(form);
@@ -1481,6 +1616,7 @@ $app.addEventListener('submit', (e) => {
 });
 
 render();
+statsStart();
 // 폰 앱에서 자동 가져오기를 켜 두었으면 열 때 최근 7일 워치 기록을 넣는다
 if (healthLink.isNative() && S.settings?.healthAuto && S.course) healthAutoImport();
 

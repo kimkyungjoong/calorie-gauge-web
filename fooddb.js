@@ -5,6 +5,7 @@
 // 띄어쓰기·쉼표는 무시하고 비교한다 ('닭고기, 가슴' = '닭고기가슴')
 const norm = (s) => String(s || '').replace(/[\s,]+/g, '').toLowerCase();
 export const isRaw = (item) => item[8] === '원재료';
+export const isTypical = (item) => item[8] === '대표값'; // 여러 매장·제품의 가운데값 (build_foods.py 가 만듦)
 
 // 프랜차이즈 이름은 '커피_바닐라 라떼' 처럼 분류가 앞에 붙어 있어 화면에선 뗀다
 export function displayName(item) {
@@ -20,7 +21,7 @@ const LIQUID = /(국(?!화)|(?<!탕수)탕(?!수)|찌개|찌게|전골|수프|�
 const NOT_LIQUID = /(볶음|비빔|쟁반|그라탕)/;
 export const isLiquidName = (name) => LIQUID.test(name) && !NOT_LIQUID.test(name);
 export function fixUnit(it) {
-  if (it[2] !== 'ml' || it[8] === '프랜차이즈' || it[8] === '가공식품') return it[2];
+  if (it[2] !== 'ml' || it[8] === '프랜차이즈' || it[8] === '가공식품' || it[8] === '대표값') return it[2];
   return isLiquidName(it[0]) ? 'ml' : 'g';
 }
 
@@ -38,6 +39,22 @@ const SYNONYMS = [['계란', '달걀'], ['쇠고기', '소고기'], ['소고기'
 // 같은 순위면 일반 음식·원재료가 프랜차이즈보다 먼저, 그다음 짧은 이름 먼저
 
 export function search(index, q, limit = 8) {
+  return allHits(index, q).slice(0, limit).map((h) => h.e);
+}
+
+// 음식 추가 화면용: 일반 음식·대표값·원재료를 먼저(main), 매장 메뉴·포장 제품은 따로 접어 둠(stores).
+// 검색어에 매장·회사 이름이 들어 있으면('스타벅스 아메리카노') 그 매장 것을 그대로 순서대로 보여 준다.
+export function searchGrouped(index, q, limit = 8, storeLimit = 40) {
+  const hits = allHits(index, q).map((h) => h.e);
+  const nq = norm(q);
+  const brandAsked = hits.some((e) => e.it[1] && norm(e.it[1]).length >= 2 && nq.includes(norm(e.it[1])));
+  if (brandAsked) return { main: hits.slice(0, limit), stores: [], storeCount: 0 };
+  const main = hits.filter((e) => e.general), stores = hits.filter((e) => !e.general);
+  if (!main.length) return { main: stores.slice(0, limit), stores: stores.slice(limit, limit + storeLimit), storeCount: Math.max(0, stores.length - limit) };
+  return { main: main.slice(0, limit), stores: stores.slice(0, storeLimit), storeCount: stores.length };
+}
+
+function allHits(index, q) {
   const n0 = norm(q);
   if (!n0) return [];
   const alts = [n0, ...SYNONYMS.filter(([a]) => n0.includes(a)).map(([a, b]) => n0.replaceAll(a, b))];
@@ -49,7 +66,7 @@ export function search(index, q, limit = 8) {
       if (!hits.has(h.e.i) || hits.get(h.e.i).s > s) hits.set(h.e.i, { ...h, s });
     }
   }
-  return [...hits.values()].sort((a, b) => a.s - b.s || a.len - b.len).slice(0, limit).map((h) => h.e);
+  return [...hits.values()].sort((a, b) => a.s - b.s || a.len - b.len);
 }
 
 function match(index, n, words) {

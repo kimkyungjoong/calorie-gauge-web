@@ -135,6 +135,7 @@ button.tile:active { background: var(--track); }
 .results .pick { width: 100%; border: 0; background: none; text-align: left; padding: 10px 0; display: flex; flex-direction: column; gap: 2px; border-radius: 0; }
 .results .tag { font-size: 11px; color: var(--accent); margin-left: 4px; }
 .results .pick.manual { color: var(--accent); font-size: 14px; }
+.results .pick.more { color: var(--muted); font-size: 14px; display: block; }
 
 /* 사진으로 추가 */
 .photo-start { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; }
@@ -225,3 +226,13 @@ details.basis ol { padding-left: 18px; margin: 8px 0; font-size: 13px; line-heig
 details.basis li { margin-bottom: 6px; }
 details.basis li strong { color: var(--ink); font-weight: 600; }
 details.basis p { font-size: 12px; }
+/* 데이터 관리: 파일 고르기를 버튼처럼 (label 안에 숨긴 input) */
+label.small-btn { display: inline-flex; align-items: center; justify-content: center; margin: 0; flex: 1;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+details.data-box .chips { margin-top: 8px; }
+label.restore-first { display: flex; margin-top: 12px; border: 0; background: none; color: var(--muted); text-decoration: underline; }
+/* 익명 통계 동의 체크 */
+label.consent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 12px 0 4px; font-size: 14px; color: var(--ink); }
+label.consent input { width: auto; margin: 0; }
+label.consent span { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+label.consent.sub-consent { margin-left: 24px; margin-top: 4px; }
