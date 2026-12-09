@@ -241,3 +241,6 @@ label.consent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8p
 label.consent input { width: auto; margin: 0; }
 label.consent span { flex-basis: 100%; font-size: 12px; color: var(--muted); }
 label.consent.sub-consent { margin-left: 24px; margin-top: 4px; }
+/* 쉼표로 여러 음식: 줄이 다 보이게 높이 제한 없음 */
+.results.multi { max-height: none; }
+.results .multi-head { font-size: 13px; }

@@ -3,7 +3,7 @@ import {
   dayStatus, estimateAdjust, KCAL_PER_KG, bmr, activityFactor, dateCourse, walkMinutes, delayDays, suggestFoods, weekStart, tdee, dayNum, validBodyFat, navyBodyFat, BODY_TYPES,
 } from './calc.js';
 import { EXERCISES } from './exercises.js';
-import { loadFoodDb, search as searchDb, searchGrouped, nutrition as dbNutrition, isRaw, isTypical } from './fooddb.js';
+import { loadFoodDb, search as searchDb, searchGrouped, nutrition as dbNutrition, isRaw, isTypical, isPer100 } from './fooddb.js';
 import * as healthLink from './health.js';
 import { planImport, planDaily, dailyIgnoreKey, dailyKcal, WORKOUT_KO, weightIgnoreKey } from './healthImport.js';
 
@@ -109,11 +109,12 @@ function weeklyStats() {
   for (let ws = addDays(thisWeek, -7); ws >= weekStart(since); ws = addDays(ws, -7)) {
     if (okIn(ws) >= goal) streak++; else break;
   }
-  let dayStreak = 0;
+  let dayStreak = 0, closeStreak = 0;
   for (let d = S.closed[t] ? t : addDays(t, -1); d >= since; d = addDays(d, -1)) {
     if (dayInfo(d).status === 'ok') dayStreak++; else break;
   }
-  return { goal, now, streak, dayStreak };
+  for (let d = S.closed[t] ? t : addDays(t, -1); d >= since && S.closed[d]; d = addDays(d, -1)) closeStreak++;
+  return { goal, now, streak, dayStreak, closeStreak };
 }
 
 // ---------- 온보딩 ----------
@@ -517,7 +518,7 @@ function renderLog() {
       ${favs.length ? `<label>자주 먹는 음식 (누르면 바로 추가)</label><div class="favs">${favs.map((f) => `<button type="button" class="small" data-action="add-fav" data-id="${f.id}">+ ${esc(f.name)}</button>`).join('')}</div>` : ''}
       <form data-form="add-meal" autocomplete="off">
         <label for="food-name">음식 이름</label>
-        <input id="food-name" name="name" required maxlength="60" placeholder="예: 김치찌개, 비빔밥, 카페라떼">
+        <input id="food-name" name="name" required maxlength="60" placeholder="예: 김치찌개 · 여러 개는 쉼표로: 김치찌개, 공깃밥">
         <ul class="list results" id="food-results"></ul>
         <p class="muted" id="food-known"></p>
         <div id="food-db" hidden>
@@ -736,11 +737,102 @@ function photoAdd() {
   stayLog(`${slot}에 사진 속 음식 ${rows.length}개 추가 (${kcalTxt(total)})`);
 }
 
+// ---------- 여러 음식 한 번에 (쉼표로 나눠 쓰기: '알리오 올리오, 김치찌개, 공깃밥') ----------
+const MULTI_SEP = /[,，、+]/;
+function multiParts(name) {
+  const parts = name.split(MULTI_SEP).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2 || !foodDb) return null;
+  // 원재료 이름엔 쉼표가 들어 있다('닭고기, 가슴, 생것') — 그걸 찾는 중이면 한 음식으로 본다
+  const nq = name.replace(/[\s,]+/g, '');
+  if (S.foods.some((f) => f.name === name)) return null;
+  if (searchGrouped(foodDb.index, name, 3).main.some((e) => e.label.includes(',') && e.label.replace(/[\s,]+/g, '').startsWith(nq))) return null;
+  return parts;
+}
+function multiCands(q) {
+  const n = q.replace(/[\s,]+/g, '');
+  const my = S.foods.filter((f) => f.name === q).concat(S.foods.filter((f) => f.name !== q && f.name.replace(/[\s,]+/g, '').includes(n))).slice(0, 2)
+    .map((f) => ({ key: `my:${f.id}`, label: `${f.name} (내 음식)`, unit: '배', amt: 1 }));
+  const db = searchGrouped(foodDb.index, q, 5).main.map((e) => ({ key: `db:${e.i}`, label: e.label + (isRaw(e.it) ? ' (원재료)' : isTypical(e.it) ? ' (대표값)' : ''), unit: e.it[2], amt: e.it[3] }));
+  return [...my, ...db].slice(0, 6);
+}
+function multiKcal(r) {
+  if (!r.pick || !(r.amt > 0)) return 0;
+  const [t, id] = r.pick.split(':');
+  if (t === 'my') { const f = S.foods.find((x) => x.id === id); return f ? f.kcal * r.amt : 0; }
+  return dbNutrition(foodDb.index[Number(id)].it, r.amt).kcal;
+}
+const multiOn = () => (ui.multi?.rows || []).filter((r) => r.on && r.pick);
+function multiRow(r, k) {
+  const c = r.cands.find((x) => x.key === r.pick);
+  return `<li class="photo-row multi-row" data-k="${k}">
+    <input type="checkbox" data-multi="on" aria-label="${esc(r.q)} 추가" ${r.on ? 'checked' : ''} ${r.cands.length ? '' : 'disabled'}>
+    <div class="grow">
+      <div class="muted">쓴 이름: <strong>${esc(r.q)}</strong></div>
+      ${r.cands.length ? `<select data-multi="pick" aria-label="${esc(r.q)} 음식 고르기">${r.cands.map((x) => `<option value="${x.key}" ${x.key === r.pick ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+      <div class="photo-amt"><input data-multi="amt" inputmode="decimal" value="${r.amt}" aria-label="${esc(r.q)} 먹은 양"><span>${c ? c.unit : ''}</span><span class="muted" data-multi-kcal>${r0(multiKcal(r))} kcal</span></div>`
+      : '<p class="muted">못 찾음 · 이 음식은 쉼표 없이 따로 넣어 주세요(영양 정보 직접 입력).</p>'}
+    </div></li>`;
+}
+function multiButton() {
+  const b = $app.querySelector('[data-form="add-meal"] button[value=add]');
+  if (!b) return;
+  const on = multiOn();
+  b.textContent = ui.multi ? `${on.length}개 한 번에 추가 · ${r0(on.reduce((a, r) => a + multiKcal(r), 0))} kcal` : '추가';
+}
+function multiSync(form, name, parts) {
+  const $res = $app.querySelector('#food-results');
+  const key = `multi|${name}|${S.foods.length}`;
+  if ($res.dataset.key !== key) {
+    const old = ui.multi?.rows || [];
+    ui.multi = { rows: parts.map((q) => {
+      const prev = old.find((r) => r.q === q);
+      if (prev) return prev; // 이미 고친 줄(양·고른 음식)은 그대로
+      const cands = multiCands(q);
+      return { q, cands, pick: cands[0]?.key || '', amt: cands[0]?.amt || 0, on: cands.length > 0 };
+    }) };
+    $res.dataset.key = key; $res.dataset.has = '';
+    $res.innerHTML = `<li class="muted multi-head">쉼표로 나눈 ${parts.length}개를 찾았습니다. 음식·양을 확인하고 한 번에 추가하세요.</li>` + ui.multi.rows.map(multiRow).join('');
+    $res.hidden = false; $res.classList.add('multi');
+  }
+  ui.pick = null;
+  for (const id of ['#food-db', '#qty-box', '#food-new', '#food-save-only']) $app.querySelector(id).hidden = true;
+  $app.querySelector('#food-known').textContent = '';
+  multiButton();
+}
+function multiAdd(slot) {
+  const rows = multiOn();
+  if (!rows.length) return toast('추가할 음식을 하나 이상 골라 주세요', 'err');
+  for (const r of rows) {
+    const t = r.pick.split(':')[0], c = r.cands.find((x) => x.key === r.pick);
+    if (!(r.amt > 0 && r.amt <= (t === 'my' ? 20 : 5000))) return toast(`${r.q} 양은 ${t === 'my' ? '0보다 크고 20배 이하' : `1~5,000${c.unit}`}로 넣어 주세요`, 'err');
+  }
+  let total = 0;
+  for (const r of rows) {
+    const [t, id] = r.pick.split(':');
+    total += multiKcal(r);
+    if (t === 'my') { addMeal(S.foods.find((x) => x.id === id), r.amt, slot, undefined, 'multi'); continue; }
+    const e = foodDb.index[Number(id)], it = e.it;
+    let food = S.foods.find((x) => x.name === e.label);
+    if (!food) {
+      const v = dbNutrition(it, it[3]);
+      food = { id: uid(), name: e.label, unit: `${isRaw(it) ? '' : '1회 '}${r0(it[3])}${it[2]}`, kcal: v.kcal, carb: v.carb, protein: v.protein, fat: v.fat, fav: false, src: isRaw(it) ? 'rda' : 'mfds' };
+      S.foods.push(food);
+    }
+    addMeal(food, r.amt / it[3], slot, `${r0(r.amt)}${it[2]}`, 'multi');
+  }
+  ui.multi = null;
+  stayLog(`${slot}에 ${rows.length}개 한 번에 추가 (${kcalTxt(total)})`);
+}
+
 function foodSync() {
   const form = $app.querySelector('[data-form="add-meal"]');
   if (!form) return;
   const name = form.name.value.trim();
   if (ui.pick && name !== pickLabel()) ui.pick = null;
+  const parts = !ui.pick && multiParts(name);
+  if (parts) return multiSync(form, name, parts);
+  if (ui.multi) { ui.multi = null; multiButton(); }
+  $app.querySelector('#food-results')?.classList.remove('multi');
   const mine = S.foods.find((x) => x.name === name);
   const db = ui.pick;
   // 검색 결과: 내 음식 먼저, 그다음 식약처 DB
@@ -760,7 +852,7 @@ function foodSync() {
     const my = S.foods.filter((f) => f.name.replace(/[\s,]+/g, '').includes(n) || hitLabels.has(f.name)).slice(0, 3);
     html += my.map((f) => `<li><button type="button" class="pick" data-action="pick-my" data-id="${f.id}"><span>${esc(f.name)} <span class="tag">내 음식</span></span><span class="muted">${esc(f.unit)} · ${r0(f.kcal)} kcal</span></button></li>`).join('');
     if (foodDb) {
-      html += hits.map((e) => `<li><button type="button" class="pick" data-action="pick-db" data-i="${e.i}"><span>${esc(e.label)}${isRaw(e.it) ? ' <span class="tag">원재료</span>' : ''}${isTypical(e.it) ? ' <span class="tag">대표값</span>' : ''}</span><span class="muted">${isRaw(e.it) ? '' : isTypical(e.it) ? '1개 약 ' : '1회 '}${r0(e.it[3])}${e.it[2]} · ${r0(dbNutrition(e.it, e.it[3]).kcal)} kcal${isTypical(e.it) ? ` · ${e.it[10]}개 가운데값` : ''}</span></button></li>`).join('');
+      html += hits.map((e) => `<li><button type="button" class="pick" data-action="pick-db" data-i="${e.i}"><span>${esc(e.label)}${isRaw(e.it) ? ' <span class="tag">원재료</span>' : ''}${isTypical(e.it) ? ' <span class="tag">대표값</span>' : ''}</span><span class="muted">${isRaw(e.it) ? '' : isPer100(e.it) ? '' : isTypical(e.it) ? '1개 약 ' : '1회 '}${r0(e.it[3])}${e.it[2]} · ${r0(dbNutrition(e.it, e.it[3]).kcal)} kcal${isTypical(e.it) ? ` · ${e.it[10]}개 가운데값` : ''}</span></button></li>`).join('');
       const rest = more ? 0 : g.storeCount;
       if (rest) html += `<li><button type="button" class="pick more" data-action="food-more">매장·제품별 메뉴 ${rest.toLocaleString()}개 더 보기</button></li>`;
     }
@@ -783,7 +875,7 @@ function foodSync() {
     const amt = num(form.amount.value);
     const v = dbNutrition(it, amt > 0 ? amt : 0);
     $app.querySelector('#food-db-calc').textContent = amt > 0
-      ? `${r0(v.kcal)} kcal · 탄 ${r0(v.carb)} 단 ${r0(v.protein)} 지 ${r0(v.fat)}g (${isRaw(it) ? '원재료 100g당 값으로 계산' : isTypical(it) ? `여러 매장·제품 ${it[10]}개의 가운데값, 1개 약 ${r0(it[3])}${it[2]}` : `1회 제공량 ${r0(it[3])}${it[2]}, ${it[8]} 기준`})`
+      ? `${r0(v.kcal)} kcal · 탄 ${r0(v.carb)} 단 ${r0(v.protein)} 지 ${r0(v.fat)}g (${isRaw(it) ? '원재료 100g당 값으로 계산' : isPer100(it) ? `여러 매장 치킨 ${it[10]}개의 100g당 가운데값, 지방은 남은 열량으로 계산` : isTypical(it) ? `여러 매장·제품 ${it[10]}개의 가운데값, 1개 약 ${r0(it[3])}${it[2]}` : `1회 제공량 ${r0(it[3])}${it[2]}, ${it[8]} 기준`})`
       : '먹은 양을 넣어 주세요';
   }
 }
@@ -866,7 +958,8 @@ function renderCal() {
       <div class="between"><h2>연속 기록</h2>
         <select data-action="weekly-goal" style="width:auto">${[7, 5, 3].map((n) => `<option value="${n}" ${n === w.goal ? 'selected' : ''}>${n === 7 ? '매일' : `주 ${n}일`}</option>`).join('')}</select></div>
       <p>이번 주 지킴 <strong>${w.now} / ${w.goal}일</strong> · 목표 달성 <strong>${w.streak}주 연속</strong></p>
-      <p class="muted">하루씩 이어진 지킴 ${w.dayStreak}일. 주 목표를 채우면 하루 빠져도 주 연속 기록은 이어집니다.</p>
+      <p>연속 · 마감 <strong>${w.closeStreak}일</strong> · 지킴 <strong>${w.dayStreak}일</strong></p>
+      <p class="muted">마감 = 그날을 마감한 날(결과 상관없이), 지킴 = 마감한 날 먹은 양이 목표의 90~105%. 주 목표를 채우면 하루 빠져도 주 연속 기록은 이어집니다.</p>
     </div>
     ${weightChart()}
     <div class="card">
@@ -894,7 +987,7 @@ function calDayPanel() {
       ${stat('단백질', `${r0(i.eaten.protein)} <small>/ ${r0(i.t.protein)}g</small>`)}
       ${stat('몸무게', w ? `${r1(w.kg)} <small>kg</small>` : '<small>기록 없음</small>')}
     </div>
-    ${i.ms.length ? `<p class="muted">${gap > 0 ? `목표보다 ${r0(gap)} kcal 더 먹음` : `목표보다 ${r0(-gap)} kcal 덜 먹음`} · 끼니 ${i.ms.length}개${i.es.length ? ` · 운동 ${i.es.length}개` : ''}</p>` : '<p class="muted">먹은 기록이 없습니다.</p>'}
+    ${i.ms.length ? `<p class="muted">${gap > 0 ? `목표보다 ${r0(gap)} kcal 더 먹음` : `목표보다 ${r0(-gap)} kcal 덜 먹음${i.closed && i.eaten.kcal < bmr(i.p) ? ` · 기초대사량(${r0(bmr(i.p))})보다 적게 먹음` : ''}`} · 끼니 ${i.ms.length}개${i.es.length ? ` · 운동 ${i.es.length}개` : ''}</p>` : '<p class="muted">먹은 기록이 없습니다.</p>'}
     <button class="full" data-action="cal-day" data-d="${d}">이날 기록 보기</button>
   </div>`;
 }
@@ -1249,7 +1342,7 @@ function stayLog(msg) {
 }
 const kcalTxt = (k) => `${r0(k)} kcal`;
 const rateTxt = (r) => Math.round(r * 100) / 100; // 주 kg: 날짜 맞춤은 0.4761… 처럼 길어져 소수점 둘째 자리까지
-// from: 어디서 골랐는지(음식 이름 통계용). 'typical'·'db'·'raw'·'franchise'·'product'·'photo'·'my'·'manual'·'quick'·'fav'·'suggest'·'set'(묶음)
+// from: 어디서 골랐는지(음식 이름 통계용). 'typical'·'db'·'raw'·'franchise'·'product'·'photo'·'my'·'manual'·'quick'·'fav'·'suggest'·'set'(묶음)·'multi'(쉼표로 여러 개)
 const dbFrom = (it) => ({ 대표값: 'typical', 원재료: 'raw', 프랜차이즈: 'franchise', 가공식품: 'product' })[it[8]] || 'db';
 function addMeal(food, qty, slot, amount, from) {
   if (from) foodStat(food.name, from, slot);
@@ -1327,12 +1420,27 @@ $app.addEventListener('input', (e) => {
     $app.querySelector('#photo-total').textContent = r0(photoTotal());
     return;
   }
+  if (e.target.dataset?.multi === 'amt' && ui.multi) {
+    const row = ui.multi.rows[Number(e.target.closest('.multi-row').dataset.k)];
+    row.amt = num(e.target.value);
+    e.target.closest('.multi-row').querySelector('[data-multi-kcal]').textContent = `${r0(multiKcal(row))} kcal`;
+    multiButton();
+    return;
+  }
   if (e.target.closest('[data-form="add-ex"]')) exPreview();
   if (e.target.closest('[data-form="add-meal"]')) foodSync();
 });
 $app.addEventListener('change', (e) => {
   if (e.target.id === 'photo-input') { photoSubmit(e.target.files[0]); e.target.value = ''; return; }
   if (e.target.id === 'backup-input') { loadBackup(e.target.files[0]); e.target.value = ''; return; }
+  const mk = e.target.dataset?.multi;
+  if ((mk === 'on' || mk === 'pick') && ui.multi) {
+    const li = e.target.closest('.multi-row'), k = Number(li.dataset.k), row = ui.multi.rows[k];
+    if (mk === 'on') row.on = e.target.checked;
+    else { row.pick = e.target.value; row.amt = row.cands.find((x) => x.key === row.pick)?.amt || 0; li.outerHTML = multiRow(row, k); }
+    multiButton();
+    return;
+  }
   if (e.target.name === 'slot' && e.target.closest('[data-form=add-meal]')) { ui.slotPick = e.target.value; return; } // 직접 고른 끼니는 묶음·자주 먹는 음식에도 씀
   const ph = e.target.dataset?.photo;
   if ((ph === 'on' || ph === 'pick') && ui.photo?.items) {
@@ -1593,6 +1701,7 @@ $app.addEventListener('submit', (e) => {
   const err = (m) => toast(m, 'err');
   if (kind === 'profile') return submitProfile(form, go);
 
+  if (kind === 'add-meal' && ui.multi) return multiAdd(f.get('slot'));
   if (kind === 'add-meal' && ui.pick) {
     const it = ui.pick.it, label = ui.pick.label;
     const amount = num(f.get('amount'));

@@ -6,6 +6,7 @@
 const norm = (s) => String(s || '').replace(/[\s,]+/g, '').toLowerCase();
 export const isRaw = (item) => item[8] === '원재료';
 export const isTypical = (item) => item[8] === '대표값'; // 여러 매장·제품의 가운데값 (build_foods.py 가 만듦)
+export const isPer100 = (item) => isTypical(item) && item[11] === 1; // 치킨 대표값: 1개가 아니라 100g당 값
 
 // 프랜차이즈 이름은 '커피_바닐라 라떼' 처럼 분류가 앞에 붙어 있어 화면에선 뗀다
 export function displayName(item) {
@@ -33,7 +34,14 @@ export function prepare(data) {
 }
 
 // DB 표기와 일상 표기가 다른 말 (계란말이 → 달걀말이). 바꾼 말로도 한 번 더 찾는다.
-const SYNONYMS = [['계란', '달걀'], ['쇠고기', '소고기'], ['소고기', '쇠고기'], ['공깃밥', '쌀밥'], ['공기밥', '쌀밥'], ['흰밥', '쌀밥']];
+const SYNONYMS = [['계란', '달걀'], ['쇠고기', '소고기'], ['소고기', '쇠고기'], ['공깃밥', '쌀밥'], ['공기밥', '쌀밥'], ['흰밥', '쌀밥'],
+  // 파스타는 DB에 '스파게티_오일소스' 식으로 소스 이름으로 들어 있다
+  ['알리오올리오', '스파게티_오일소스'], ['알리오', '스파게티_오일소스'], ['오일파스타', '스파게티_오일소스'], ['페페론치노', '스파게티_오일소스'], ['봉골레', '스파게티_오일소스'],
+  ['토마토파스타', '스파게티_토마토소스'], ['크림파스타', '스파게티_크림소스'], ['로제파스타', '스파게티_로제소스'],
+  ['볼로네제', '스파게티_미트소스'], ['미트파스타', '스파게티_미트소스'], ['까르보나라', '스파게티_까르보나라소스'],
+  ['돈까스', '돈가스'], ['규동', '소고기덮밥'],
+  // 치킨: 매장마다 이름이 달라 종류별 대표값으로 (build_foods.py CHICKEN)
+  ['청양마요치킨', '마요치킨'], ['고추마요치킨', '마요치킨'], ['청양마요', '마요치킨'], ['고추마요', '마요치킨'], ['프라이드치킨', '후라이드치킨']];
 
 // 정확히 같음 → 앞부분 같음 → 포함 → (띄어 쓴 낱말이 모두 들어 있음) 순,
 // 같은 순위면 일반 음식·원재료가 프랜차이즈보다 먼저, 그다음 짧은 이름 먼저
@@ -66,7 +74,10 @@ function allHits(index, q) {
       if (!hits.has(h.e.i) || hits.get(h.e.i).s > s) hits.set(h.e.i, { ...h, s });
     }
   }
-  return [...hits.values()].sort((a, b) => a.s - b.s || a.len - b.len);
+  const out = [...hits.values()].sort((a, b) => a.s - b.s || a.len - b.len);
+  // DB에 없는 매장 이름이 앞에 붙으면('푸라닭 청양마요') 앞 낱말을 떼고 다시 찾는다
+  const rest = String(q).trim().split(/\s+/).slice(1).join(' ');
+  return out.length || !rest ? out : allHits(index, rest);
 }
 
 function match(index, n, words) {
