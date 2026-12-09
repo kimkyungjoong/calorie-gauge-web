@@ -77,7 +77,14 @@ function allHits(index, q) {
   const out = [...hits.values()].sort((a, b) => a.s - b.s || a.len - b.len);
   // DB에 없는 매장 이름이 앞에 붙으면('푸라닭 청양마요') 앞 낱말을 떼고 다시 찾는다
   const rest = String(q).trim().split(/\s+/).slice(1).join(' ');
-  return out.length || !rest ? out : allHits(index, rest);
+  if (out.length) return out;
+  if (rest) return allHits(index, rest);
+  // 붙여 쓴 말('하이뮨액티브')은 두 낱말로 나눠 다시 찾는다 (앞 낱말이 긴 쪽부터)
+  for (let i = n0.length - 2; i >= 2; i--) {
+    const hits2 = match(index, null, [n0.slice(0, i), n0.slice(i)]);
+    if (hits2.length) return hits2.sort((a, b) => a.s - b.s || a.len - b.len);
+  }
+  return out;
 }
 
 function match(index, n, words) {
@@ -85,7 +92,8 @@ function match(index, n, words) {
   for (const e of index) {
     const lab = norm(e.label);
     let s;
-    if (lab === n || norm(e.it[0]) === n) s = 0;
+    if (n === null) { if (words.every((w) => e.key.includes(w))) s = 3; else continue; }
+    else if (lab === n || norm(e.it[0]) === n) s = 0;
     else if (e.aliases.includes(n)) s = isRaw(e.it) && /생것$/.test(e.it[0]) ? 0 : 1;
     // '고구마' → '고구마, 생것' 이 '고구마전' 보다 먼저
     else if (isRaw(e.it) && norm(e.it[0].split(',')[0]) === n) s = /생것$/.test(e.it[0]) ? 0.4 : 1;
